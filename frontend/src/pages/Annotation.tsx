@@ -4,14 +4,21 @@
  * This is the page the whole product is built around, so the flow is kept to
  * as few clicks as possible: pick a class, drag a box, press N for the next
  * image. Saving happens automatically.
+ *
+ * The project's task decides the tools. Detection and segmentation projects
+ * draw boxes and outlines on the canvas; classification projects show the
+ * image and a class picker, where a digit key labels the whole image. Any
+ * project can define image fields, shown in the right sidebar.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 
 import { AnnotationCanvas, type SmartSelectLayer } from '../components/AnnotationCanvas'
+import { ClassifyPanel } from '../components/ClassifyPanel'
 import { ClassSelector } from '../components/ClassSelector'
 import { ErrorBanner, Spinner } from '../components/Common'
+import { ImageAttributesPanel } from '../components/ImageAttributesPanel'
 import { ImageSidebar } from '../components/ImageSidebar'
 import {
   SmartSelectPanel,
@@ -19,14 +26,14 @@ import {
   type SmartTool,
 } from '../components/SmartSelectPanel'
 import { useAnnotationEditor } from '../hooks/useAnnotationEditor'
-import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts'
+import { useKeyboardShortcuts, type ShortcutMap } from '../hooks/useKeyboardShortcuts'
 import { useSmartSelect } from '../hooks/useSmartSelect'
 import {
   aiSegmentationService,
   describeSegmentationError,
 } from '../services/aiSegmentation'
 import { api, ApiError } from '../services/api'
-import type { ImageMeta, Project, SmartSelectStatus } from '../types'
+import type { AttributeValues, ImageMeta, Project, SmartSelectStatus } from '../types'
 
 const PAGE_SIZE = 100
 /** Idle delay before an automatic save fires, in milliseconds. */
@@ -59,6 +66,9 @@ export function AnnotationPage() {
   const [assisting, setAssisting] = useState<string | null>(null)
   const [hasModel, setHasModel] = useState(false)
   const [assistNote, setAssistNote] = useState<string | null>(null)
+  // Classification: move on to the next image as soon as a class is chosen.
+  const [autoAdvance, setAutoAdvance] = useState(true)
+  const advancePending = useRef(false)
 
   // Smart Select (AI-assisted segmentation)
   const [smartActive, setSmartActive] = useState(false)
@@ -78,6 +88,8 @@ export function AnnotationPage() {
   )
   const fitRef = useRef<(() => void) | null>(null)
   const saveTimer = useRef<number | null>(null)
+  const task = project?.task ?? 'detect'
+  const classify = task === 'classify'
 
   // --- Loading ---------------------------------------------------------
   const loadProject = useCallback(async () => {
@@ -212,6 +224,46 @@ export function AnnotationPage() {
     return () => window.removeEventListener('beforeunload', handler)
   }, [editor.isDirty])
 
+  /** Save the current image's field values (separately from its boxes). */
+  const saveAttributes = useCallback(
+    async (values: AttributeValues) => {
+      if (!currentImage) return
+      try {
+        const updated = await api.updateImage(currentImage.id, { attributes: values })
+        setCurrentImage((image) =>
+          image && image.id === updated.id ? { ...image, attributes: updated.attributes } : image,
+        )
+      } catch (cause) {
+        setError(cause instanceof ApiError ? cause.message : String(cause))
+      }
+    },
+    [currentImage],
+  )
+
+  // --- Classification --------------------------------------------------
+  const currentClassId = classify ? (editor.boxes[0]?.classLabelId ?? null) : null
+
+  /** Give the whole image a class; the backend stores it as one label. */
+  const chooseImageClass = useCallback(
+    (classId: number) => {
+      if (!currentImage) return
+      const existing = editor.boxes[0]
+      if (existing) editor.setBoxClass(existing.key, classId)
+      else
+        editor.addBox({
+          classLabelId: classId,
+          x1: 0, y1: 0, x2: currentImage.width, y2: currentImage.height,
+        })
+      setActiveClassId(classId)
+      if (autoAdvance) advancePending.current = true
+    },
+    [currentImage, editor, autoAdvance],
+  )
+
+  const clearImageClass = useCallback(() => {
+    for (const box of editor.boxes) editor.deleteBox(box.key)
+  }, [editor])
+
   // --- Assisted labelling ----------------------------------------------
   /** Copy the previous image's boxes onto this one. Needs no model. */
   const copyPrevious = useCallback(async () => {
@@ -222,14 +274,16 @@ export function AnnotationPage() {
       const copied = await api.copyAnnotations(currentImage.id)
       editor.loadSuggestions(copied)
       setAssistNote(
-        `Copied ${copied.length} box${copied.length === 1 ? '' : 'es'} — adjust if needed, then Save.`,
+        classify
+          ? 'Copied the previous image\'s class — change it if needed, then Save.'
+          : `Copied ${copied.length} box${copied.length === 1 ? '' : 'es'} — adjust if needed, then Save.`,
       )
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : String(cause))
     } finally {
       setAssisting(null)
     }
-  }, [currentImage, editor])
+  }, [currentImage, editor, classify])
 
   /** Pre-label this image with the newest trained model. */
   const autoLabel = useCallback(async () => {
@@ -244,7 +298,9 @@ export function AnnotationPage() {
         setAssistNote(
           result.skipped_unmapped_classes.length > 0
             ? `The model only found classes this project does not define: ${result.skipped_unmapped_classes.join(', ')}`
-            : 'The model found nothing above 0.25 confidence. Draw the box yourself, or train the model further.',
+            : classify
+              ? 'The model is less than 25% sure about this image (or it already has a class). Choose the class yourself.'
+              : 'The model found nothing above 0.25 confidence. Draw the box yourself, or train the model further.',
         )
       } else {
         editor.loadSuggestions(result.annotations)
@@ -258,7 +314,7 @@ export function AnnotationPage() {
     } finally {
       setAssisting(null)
     }
-  }, [currentImage, editor])
+  }, [currentImage, editor, classify])
 
   // --- Smart Select ----------------------------------------------------
   const { reset: resetSmart } = smart
@@ -367,9 +423,36 @@ export function AnnotationPage() {
     [currentImage, editor.isDirty, save, openImage],
   )
 
+  // After a class is chosen with auto-advance on, wait for the editor to
+  // hold the new label, then save and move on (navigateTo saves first).
+  useEffect(() => {
+    if (!advancePending.current) return
+    advancePending.current = false
+    void navigateTo('next')
+  }, [editor.boxes, navigateTo])
+
   // --- Shortcuts -------------------------------------------------------
-  const shortcuts = useMemo(
-    () => ({
+  const shortcuts = useMemo<ShortcutMap>(
+    () => (classify ? {
+      Delete: clearImageClass,
+      Backspace: clearImageClass,
+      'ctrl+z': undo,
+      'ctrl+y': redo,
+      'ctrl+shift+z': redo,
+      n: () => void navigateTo('next'),
+      p: () => void navigateTo('previous'),
+      s: () => void save(),
+      'ctrl+s': () => void save(),
+      c: () => void copyPrevious(),
+      l: () => hasModel && void autoLabel(),
+      // Digits 1-9 label the whole image.
+      ...Object.fromEntries(
+        (project?.classes ?? []).slice(0, 9).map((classLabel, index) => [
+          String(index + 1),
+          () => chooseImageClass(classLabel.id),
+        ]),
+      ),
+    } : {
       Delete: () => editor.selectedKey && editor.deleteBox(editor.selectedKey),
       Backspace: () => editor.selectedKey && editor.deleteBox(editor.selectedKey),
       'ctrl+z': undo,
@@ -409,7 +492,8 @@ export function AnnotationPage() {
         : {}),
     }),
     [editor, navigateTo, save, project, copyPrevious, autoLabel, hasModel,
-     smartActive, smart, toggleSmartSelect, acceptSmartSelection, undo, redo],
+     smartActive, smart, toggleSmartSelect, acceptSmartSelection, undo, redo,
+     classify, chooseImageClass, clearImageClass],
   )
   useKeyboardShortcuts(shortcuts)
 
@@ -453,17 +537,21 @@ export function AnnotationPage() {
           </div>
 
           <div className="toolbar-group">
-            <button
-              type="button"
-              className={`btn ${drawingEnabled ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => setDrawingEnabled((value) => !value)}
-              title="Toggle between drawing boxes and panning the image"
-            >
-              {drawingEnabled ? 'Draw mode' : 'Pan mode'} <kbd>A</kbd>
-            </button>
-            <button type="button" className="btn btn-ghost" onClick={() => fitRef.current?.()}>
-              Fit <kbd>F</kbd>
-            </button>
+            {!classify && (
+              <>
+                <button
+                  type="button"
+                  className={`btn ${drawingEnabled ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => setDrawingEnabled((value) => !value)}
+                  title="Toggle between drawing boxes and panning the image"
+                >
+                  {drawingEnabled ? 'Draw mode' : 'Pan mode'} <kbd>A</kbd>
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => fitRef.current?.()}>
+                  Fit <kbd>F</kbd>
+                </button>
+              </>
+            )}
             <button
               type="button"
               className="btn btn-ghost"
@@ -483,22 +571,28 @@ export function AnnotationPage() {
           </div>
 
           <div className="toolbar-group">
-            <button
-              type="button"
-              className={`btn ${smartActive ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={toggleSmartSelect}
-              disabled={!currentImage}
-              aria-pressed={smartActive}
-              title="AI-assisted segmentation: click an object to select its exact shape. Runs locally."
-            >
-              ✦ Smart Select <kbd>X</kbd>
-            </button>
+            {!classify && (
+              <button
+                type="button"
+                className={`btn ${smartActive ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={toggleSmartSelect}
+                disabled={!currentImage}
+                aria-pressed={smartActive}
+                title="AI-assisted segmentation: click an object to select its exact shape. Runs locally."
+              >
+                ✦ Smart Select <kbd>X</kbd>
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-secondary"
               onClick={() => void copyPrevious()}
               disabled={assisting !== null || !currentImage}
-              title="Copy the previous image's boxes onto this one. No model needed."
+              title={
+                classify
+                  ? "Give this image the previous image's class."
+                  : "Copy the previous image's boxes onto this one. No model needed."
+              }
             >
               {assisting === 'copy' ? 'Copying…' : 'Copy previous'} <kbd>C</kbd>
             </button>
@@ -538,7 +632,7 @@ export function AnnotationPage() {
           </div>
         </div>
 
-        {smartActive && currentImage && (
+        {smartActive && !classify && currentImage && (
           <SmartSelectPanel
             tool={smartTool}
             onToolChange={setSmartTool}
@@ -595,14 +689,26 @@ export function AnnotationPage() {
             <div className="canvas-caption">
               <strong>{currentImage.filename}</strong>
               <span className="muted small">
-                {currentImage.width}×{currentImage.height} px · {editor.boxes.length} box
-                {editor.boxes.length === 1 ? '' : 'es'}
+                {currentImage.width}×{currentImage.height} px ·{' '}
+                {classify
+                  ? (project.classes.find((c) => c.id === currentClassId)?.name ?? 'no class yet')
+                  : `${editor.boxes.length} ${task === 'segment' ? 'shape' : 'box'}${
+                      editor.boxes.length === 1 ? '' : task === 'segment' ? 's' : 'es'
+                    }`}
                 {editor.suggestionCount > 0 &&
-                  ` · ${editor.suggestionCount} unconfirmed (dashed)`}
+                  (classify ? ' · model suggestion, unconfirmed' :
+                    ` · ${editor.suggestionCount} unconfirmed (dashed)`)}
               </span>
             </div>
             {loadingImage ? (
               <Spinner label="Loading image…" />
+            ) : classify ? (
+              <ClassifyStage
+                imageUrl={api.imageFileUrl(currentImage.id)}
+                filename={currentImage.filename}
+                label={project.classes.find((c) => c.id === currentClassId) ?? null}
+                suggestion={editor.suggestionCount > 0}
+              />
             ) : (
               <AnnotationCanvas
                 imageUrl={api.imageFileUrl(currentImage.id)}
@@ -636,23 +742,84 @@ export function AnnotationPage() {
         )}
       </main>
 
-      <ClassSelector
-        classes={project.classes}
-        activeClassId={activeClassId}
-        selectedBox={selectedBox}
-        imageWidth={currentImage?.width ?? 1}
-        imageHeight={currentImage?.height ?? 1}
-        onActivate={setActiveClassId}
-        onAddClass={async (name) => {
-          const created = await api.addClass(id, { name })
-          setActiveClassId(created.id)
-          await loadProject()
-        }}
-        onChangeBoxClass={(classId) =>
-          editor.selectedKey && editor.setBoxClass(editor.selectedKey, classId)
-        }
-        onDeleteBox={() => editor.selectedKey && editor.deleteBox(editor.selectedKey)}
-      />
+      {classify ? (
+        <ClassifyPanel
+          classes={project.classes}
+          currentClassId={currentClassId}
+          autoAdvance={autoAdvance}
+          onAutoAdvanceChange={setAutoAdvance}
+          onChoose={chooseImageClass}
+          onClear={clearImageClass}
+          onAddClass={async (name) => {
+            await api.addClass(id, { name })
+            await loadProject()
+          }}
+        >
+          {currentImage && (
+            <ImageAttributesPanel
+              schema={project.attribute_schema ?? []}
+              values={currentImage.attributes ?? {}}
+              onSave={saveAttributes}
+            />
+          )}
+        </ClassifyPanel>
+      ) : (
+        <ClassSelector
+          classes={project.classes}
+          activeClassId={activeClassId}
+          selectedBox={selectedBox}
+          imageWidth={currentImage?.width ?? 1}
+          imageHeight={currentImage?.height ?? 1}
+          onActivate={setActiveClassId}
+          onAddClass={async (name) => {
+            const created = await api.addClass(id, { name })
+            setActiveClassId(created.id)
+            await loadProject()
+          }}
+          onChangeBoxClass={(classId) =>
+            editor.selectedKey && editor.setBoxClass(editor.selectedKey, classId)
+          }
+          onDeleteBox={() => editor.selectedKey && editor.deleteBox(editor.selectedKey)}
+        >
+          {currentImage && (
+            <ImageAttributesPanel
+              schema={project.attribute_schema ?? []}
+              values={currentImage.attributes ?? {}}
+              onSave={saveAttributes}
+            />
+          )}
+        </ClassSelector>
+      )}
+    </div>
+  )
+}
+
+/** The whole image with its class shown on top, for classification projects. */
+function ClassifyStage({
+  imageUrl,
+  filename,
+  label,
+  suggestion,
+}: {
+  imageUrl: string
+  filename: string
+  label: { name: string; color: string } | null
+  suggestion: boolean
+}) {
+  return (
+    <div className="classify-stage">
+      <img src={imageUrl} alt={filename} />
+      {label ? (
+        <span
+          className="classify-label"
+          style={{ background: label.color, opacity: suggestion ? 0.7 : 1 }}
+        >
+          {label.name}
+          {suggestion && ' (suggested)'}
+        </span>
+      ) : (
+        <span className="classify-label unset">Press 1–9 or pick a class →</span>
+      )}
     </div>
   )
 }

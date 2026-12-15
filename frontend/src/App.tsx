@@ -5,6 +5,7 @@ import { NavLink, Navigate, Route, Routes, useParams } from 'react-router-dom'
 import { AnnotationPage } from './pages/Annotation'
 import { DatasetPage } from './pages/Dataset'
 import { InferencePage } from './pages/Inference'
+import { ProjectSettingsPage } from './pages/ProjectSettings'
 import { ProjectsPage } from './pages/Projects'
 import { TrainingPage } from './pages/Training'
 
@@ -17,6 +18,7 @@ function ProjectNav() {
     { to: `/projects/${projectId}/dataset`, label: 'Dataset' },
     { to: `/projects/${projectId}/train`, label: 'Train' },
     { to: `/projects/${projectId}/inference`, label: 'Inference' },
+    { to: `/projects/${projectId}/settings`, label: 'Settings' },
   ]
   return (
     <nav className="tabs">
@@ -39,7 +41,7 @@ function Layout({ children }: { children: React.ReactNode }) {
       <header className="app-header">
         <NavLink to="/" className="brand">
           <span className="brand-mark" aria-hidden="true" />
-          Local Object Detection
+          Local Annotation Tool
         </NavLink>
         <Routes>
           <Route path="/projects/:projectId/*" element={<ProjectNav />} />
@@ -63,6 +65,7 @@ export default function App() {
         <Route path="/projects/:projectId/dataset" element={<DatasetPage />} />
         <Route path="/projects/:projectId/train" element={<TrainingPage />} />
         <Route path="/projects/:projectId/inference" element={<InferencePage />} />
+        <Route path="/projects/:projectId/settings" element={<ProjectSettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Layout>

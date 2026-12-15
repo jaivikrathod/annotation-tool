@@ -303,8 +303,12 @@ export function InferencePage() {
   )
 }
 
-/** One image with its detections drawn as an SVG overlay. */
+/**
+ * One image with its predictions: boxes (and segmentation outlines) drawn as
+ * an SVG overlay, or the ranked classes for a classification model.
+ */
 function DetectionView({ runId, result }: { runId: string; result: ImageResult }) {
+  const ranking = result.top_classes ?? []
   const displayWidth = 720
   const scale = result.width > 0 ? displayWidth / result.width : 1
 
@@ -333,24 +337,45 @@ function DetectionView({ runId, result }: { runId: string; result: ImageResult }
           width={displayWidth}
           height={result.height * scale}
         >
-          {result.detections.map((detection, index) => (
+          {ranking.length === 0 && result.detections.map((detection, index) => (
             <g key={index}>
-              <rect
-                x={detection.bbox.x1}
-                y={detection.bbox.y1}
-                width={detection.bbox.x2 - detection.bbox.x1}
-                height={detection.bbox.y2 - detection.bbox.y1}
-                fill="none"
-                stroke="#30d158"
-                strokeWidth={Math.max(2, result.width / 300)}
-              />
+              {detection.polygon && detection.polygon.length >= 3 ? (
+                <polygon
+                  points={detection.polygon.map(([x, y]) => `${x},${y}`).join(' ')}
+                  fill="rgba(48, 209, 88, 0.15)"
+                  stroke="#30d158"
+                  strokeWidth={Math.max(2, result.width / 300)}
+                />
+              ) : (
+                <rect
+                  x={detection.bbox.x1}
+                  y={detection.bbox.y1}
+                  width={detection.bbox.x2 - detection.bbox.x1}
+                  height={detection.bbox.y2 - detection.bbox.y1}
+                  fill="none"
+                  stroke="#30d158"
+                  strokeWidth={Math.max(2, result.width / 300)}
+                />
+              )}
             </g>
           ))}
         </svg>
       </div>
       <figcaption>
         <strong>{result.image}</strong>
-        {result.detections.length === 0 ? (
+        {ranking.length > 0 ? (
+          <div className="top-classes" aria-label="Most likely classes">
+            {ranking.map((score) => (
+              <div key={score.class_id} className="top-class">
+                <span className="detection-class">{score.class_name}</span>
+                <span className="top-class-bar">
+                  <span style={{ width: `${(score.confidence * 100).toFixed(1)}%` }} />
+                </span>
+                <span className="muted small">{(score.confidence * 100).toFixed(1)}%</span>
+              </div>
+            ))}
+          </div>
+        ) : result.detections.length === 0 ? (
           <p className="muted">No objects detected above the confidence threshold.</p>
         ) : (
           <ul className="detection-list">

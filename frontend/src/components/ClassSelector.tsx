@@ -4,7 +4,7 @@
  * Classes are project-defined; nothing here is hard-coded.
  */
 
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 
 import type { ClassLabel, EditableBox } from '../types'
 import { boxHeight, boxWidth } from '../utils/geometry'
@@ -19,6 +19,8 @@ export interface ClassSelectorProps {
   onAddClass: (name: string) => Promise<void>
   onChangeBoxClass: (classId: number) => void
   onDeleteBox: () => void
+  /** Extra sections rendered at the bottom of the sidebar (image fields). */
+  children?: ReactNode
 }
 
 export function ClassSelector({
@@ -31,6 +33,7 @@ export function ClassSelector({
   onAddClass,
   onChangeBoxClass,
   onDeleteBox,
+  children,
 }: ClassSelectorProps) {
   const [newClass, setNewClass] = useState('')
   const [busy, setBusy] = useState(false)
@@ -136,6 +139,7 @@ export function ClassSelector({
           Select a box to see its coordinates, or pick a class and drag on the image.
         </p>
       )}
+      {children}
     </aside>
   )
 }

@@ -8,6 +8,8 @@
 import type {
   ActiveLearningResponse,
   Annotation,
+  AttributeDefinition,
+  AttributeValues,
   AutoAnnotateResult,
   ClassLabel,
   Dataset,
@@ -18,19 +20,24 @@ import type {
   ImageMeta,
   ImportResult,
   InferenceResponse,
+  InterchangeResult,
   ModelOption,
+  PackageImportResponse,
   Page,
   PixelRect,
   Polygon,
   PolygonizeResponse,
   PreviewSample,
   Project,
+  ProjectSettings,
+  ProjectTemplate,
   RleMask,
   SegmentResponse,
   SmartBoxPoint,
   SmartBoxResponse,
   SmartSelectStatus,
   SystemInfo,
+  TaskType,
   TrainedModel,
   TrainingRun,
   TrainingStatus,
@@ -115,14 +122,32 @@ export const api = {
   health: () => get<{ status: string; offline: boolean }>('/system/health'),
   info: () => get<SystemInfo>('/system/info'),
   devices: () => get<DeviceInfo>('/system/devices'),
-  modelOptions: () => get<ModelOption[]>('/system/models'),
+  modelOptions: (task: TaskType = 'detect') => get<ModelOption[]>(`/system/models?task=${task}`),
 
   // --- Projects ------------------------------------------------------
   listProjects: () => get<Project[]>('/projects'),
   getProject: (id: number) => get<Project>(`/projects/${id}`),
-  createProject: (body: { name: string; description?: string; classes?: string[] }) =>
+  projectTemplates: () => get<ProjectTemplate[]>('/projects/templates'),
+  createProject: (body: {
+    name: string
+    description?: string
+    classes?: string[]
+    task?: TaskType
+    template?: string | null
+    attribute_schema?: AttributeDefinition[]
+    settings?: ProjectSettings
+  }) =>
     post<Project>('/projects', body),
-  updateProject: (id: number, body: { name?: string; description?: string }) =>
+  updateProject: (
+    id: number,
+    body: {
+      name?: string
+      description?: string
+      task?: TaskType
+      settings?: ProjectSettings
+      attribute_schema?: AttributeDefinition[]
+    },
+  ) =>
     patch<Project>(`/projects/${id}`, body),
   deleteProject: (id: number, deleteFiles = false) =>
     del<{ message: string }>(`/projects/${id}?delete_files=${deleteFiles}`),
@@ -155,7 +180,10 @@ export const api = {
   thumbnailUrl: (imageId: number) => `${API_BASE}/images/${imageId}/thumbnail`,
   neighbours: (imageId: number) =>
     get<{ previous_id: number | null; next_id: number | null }>(`/images/${imageId}/neighbours`),
-  updateImage: (imageId: number, body: { is_annotated?: boolean; split?: string }) =>
+  updateImage: (
+    imageId: number,
+    body: { is_annotated?: boolean; split?: string; attributes?: AttributeValues },
+  ) =>
     patch<ImageMeta>(`/images/${imageId}`, body),
   deleteImage: (imageId: number) => del<{ message: string }>(`/images/${imageId}`),
 
@@ -246,7 +274,7 @@ export const api = {
       seed?: number
       copy_images?: boolean
       include_background_images?: boolean
-      label_format?: 'detect' | 'segment'
+      label_format?: 'detect' | 'segment' | null
     },
   ) => post<Dataset>(`/projects/${projectId}/dataset/generate`, body),
   listDatasets: (projectId: number) => get<Dataset[]>(`/projects/${projectId}/datasets`),
@@ -263,6 +291,15 @@ export const api = {
       errors: string[]
     }>(`/projects/${projectId}/dataset/import`, body),
 
+  // --- COCO and project packages -----------------------------------
+  exportCocoUrl: (projectId: number) => `${API_BASE}/projects/${projectId}/export/coco`,
+  exportPackageUrl: (projectId: number, includeImages = true) =>
+    `${API_BASE}/projects/${projectId}/export/package?include_images=${includeImages}`,
+  importCoco: (projectId: number, body: { json_path: string; images_dir?: string | null }) =>
+    post<InterchangeResult>(`/projects/${projectId}/import/coco`, body),
+  importPackage: (body: { path: string; name?: string | null; images_dir?: string | null }) =>
+    post<PackageImportResponse>('/projects/import/package', body),
+
   // --- Training ------------------------------------------------------
   startTraining: (
     projectId: number,
@@ -272,7 +309,7 @@ export const api = {
       model_size?: string
       base_run_id?: string | null
       epochs?: number
-      imgsz?: number
+      imgsz?: number | null
       batch_size?: number
       learning_rate?: number
       device?: string

@@ -1,11 +1,24 @@
-/** Project list: create projects, define classes, import local image folders. */
+/**
+ * Project list: create projects (from a template or a chosen task type),
+ * import local image folders and whole project packages.
+ */
 
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 
 import { EmptyState, ErrorBanner, ProgressBar, Spinner, StatCard } from '../components/Common'
 import { api, ApiError } from '../services/api'
-import type { ImportResult, Project, SystemInfo } from '../types'
+import type { ImportResult, Project, ProjectTemplate, SystemInfo, TaskType } from '../types'
+import { TASK_HINTS, TASK_LABELS } from '../types'
+
+const TASKS: TaskType[] = ['detect', 'segment', 'classify']
+
+/** What a project's annotations are called, so counters read naturally. */
+export function annotationNoun(task: TaskType): string {
+  if (task === 'classify') return 'Labels'
+  if (task === 'segment') return 'Shapes'
+  return 'Boxes'
+}
 
 export function ProjectsPage() {
   const navigate = useNavigate()
@@ -14,9 +27,17 @@ export function ProjectsPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
+  const [templates, setTemplates] = useState<ProjectTemplate[]>([])
+  const [templateKey, setTemplateKey] = useState<string | null>(null)
+  const [task, setTask] = useState<TaskType>('detect')
   const [name, setName] = useState('')
   const [classNames, setClassNames] = useState('')
   const [creating, setCreating] = useState(false)
+
+  const [packagePath, setPackagePath] = useState('')
+  const [packageName, setPackageName] = useState('')
+  const [showPackageImport, setShowPackageImport] = useState(false)
+  const [importingPackage, setImportingPackage] = useState(false)
 
   const [importTarget, setImportTarget] = useState<Project | null>(null)
   const [importPath, setImportPath] = useState('')
@@ -26,9 +47,14 @@ export function ProjectsPage() {
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const [projectList, systemInfo] = await Promise.all([api.listProjects(), api.info()])
+      const [projectList, systemInfo, templateList] = await Promise.all([
+        api.listProjects(),
+        api.info(),
+        api.projectTemplates(),
+      ])
       setProjects(projectList)
       setInfo(systemInfo)
+      setTemplates(templateList)
       setError(null)
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : String(cause))
@@ -48,6 +74,8 @@ export function ProjectsPage() {
     try {
       const created = await api.createProject({
         name: name.trim(),
+        task,
+        template: templateKey,
         classes: classNames
           .split(',')
           .map((value) => value.trim())
@@ -55,6 +83,7 @@ export function ProjectsPage() {
       })
       setName('')
       setClassNames('')
+      setTemplateKey(null)
       await load()
       navigate(`/projects/${created.id}/annotate`)
     } catch (cause) {
@@ -80,6 +109,39 @@ export function ProjectsPage() {
     }
   }
 
+  const chooseTemplate = (template: ProjectTemplate | null) => {
+    setTemplateKey(template?.key ?? null)
+    if (template) {
+      setTask(template.task)
+      setClassNames(template.classes.join(', '))
+    } else {
+      setClassNames('')
+    }
+  }
+
+  const importPackage = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!packagePath.trim()) return
+    setImportingPackage(true)
+    try {
+      const response = await api.importPackage({
+        path: packagePath.trim(),
+        name: packageName.trim() || null,
+      })
+      setPackagePath('')
+      setPackageName('')
+      setShowPackageImport(false)
+      await load()
+      navigate(`/projects/${response.project_id}/annotate`)
+    } catch (cause) {
+      setError(cause instanceof ApiError ? cause.message : String(cause))
+    } finally {
+      setImportingPackage(false)
+    }
+  }
+
+  const selectedTemplate = templates.find((item) => item.key === templateKey) ?? null
+
   const removeProject = async (project: Project) => {
     const confirmed = window.confirm(
       `Delete the project "${project.name}"?\n\n` +
@@ -104,8 +166,54 @@ export function ProjectsPage() {
       <section className="card">
         <h2>New project</h2>
         <p className="muted">
-          A project owns its own images, classes, datasets, models and predictions.
+          A project owns its own images, classes, datasets, models and predictions. Its task type
+          decides how you label and what kind of model it trains.
         </p>
+
+        <div className="template-row" role="group" aria-label="Start from">
+          <button
+            type="button"
+            className={templateKey === null ? 'chip active' : 'chip'}
+            onClick={() => chooseTemplate(null)}
+          >
+            Blank
+          </button>
+          {templates.map((template) => (
+            <button
+              key={template.key}
+              type="button"
+              className={templateKey === template.key ? 'chip active' : 'chip'}
+              title={template.description}
+              onClick={() => chooseTemplate(template)}
+            >
+              {template.name}
+            </button>
+          ))}
+        </div>
+        {selectedTemplate && (
+          <p className="muted small">
+            {selectedTemplate.description}
+            {selectedTemplate.attribute_schema.length > 0 &&
+              ` Image fields: ${selectedTemplate.attribute_schema.map((a) => a.label).join(', ')}.`}
+          </p>
+        )}
+
+        <div className="task-options" role="radiogroup" aria-label="Task type">
+          {TASKS.map((option) => (
+            <label key={option} className={task === option ? 'task-option active' : 'task-option'}>
+              <input
+                type="radio"
+                name="task"
+                value={option}
+                checked={task === option}
+                onChange={() => setTask(option)}
+              />
+              <span className="task-option-title">{TASK_LABELS[option]}</span>
+              <span className="muted small">{TASK_HINTS[option]}</span>
+            </label>
+          ))}
+        </div>
+
         <form onSubmit={createProject} className="form-row">
           <label className="field grow">
             <span>Project name</span>
@@ -129,6 +237,44 @@ export function ProjectsPage() {
             {creating ? 'Creating…' : 'Create project'}
           </button>
         </form>
+
+        <div className="button-row package-import-toggle">
+          <button
+            type="button"
+            className="btn btn-ghost small"
+            onClick={() => setShowPackageImport((value) => !value)}
+          >
+            {showPackageImport ? 'Cancel package import' : 'Import a project package (.zip)…'}
+          </button>
+        </div>
+        {showPackageImport && (
+          <form onSubmit={importPackage} className="form-row">
+            <label className="field grow">
+              <span>Absolute path to a package exported by this app</span>
+              <input
+                className="input"
+                placeholder="/home/you/Downloads/fruit-detection_project.zip"
+                value={packagePath}
+                onChange={(event) => setPackagePath(event.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>New name (optional)</span>
+              <input
+                className="input"
+                value={packageName}
+                onChange={(event) => setPackageName(event.target.value)}
+              />
+            </label>
+            <button
+              type="submit"
+              className="btn btn-secondary"
+              disabled={!packagePath.trim() || importingPackage}
+            >
+              {importingPackage ? 'Importing…' : 'Import package'}
+            </button>
+          </form>
+        )}
       </section>
 
       {projects.length === 0 ? (
@@ -141,7 +287,12 @@ export function ProjectsPage() {
             <article key={project.id} className="card project-card">
               <header className="project-card-header">
                 <div>
-                  <h3>{project.name}</h3>
+                  <h3>
+                    {project.name}{' '}
+                    <span className={`badge task-badge task-${project.task}`}>
+                      {TASK_LABELS[project.task]}
+                    </span>
+                  </h3>
                   <p className="muted small">
                     {project.classes.map((c) => `${c.class_index}: ${c.name}`).join(' · ') ||
                       'No classes yet'}
@@ -159,7 +310,10 @@ export function ProjectsPage() {
               <div className="stat-row">
                 <StatCard label="Images" value={project.stats.total_images} />
                 <StatCard label="Annotated" value={project.stats.annotated_images} />
-                <StatCard label="Boxes" value={project.stats.total_annotations} />
+                <StatCard
+                  label={annotationNoun(project.task)}
+                  value={project.stats.total_annotations}
+                />
                 <StatCard label="Classes" value={project.stats.class_count} />
               </div>
 
@@ -180,6 +334,9 @@ export function ProjectsPage() {
                 </Link>
                 <Link className="btn btn-secondary" to={`/projects/${project.id}/inference`}>
                   Inference
+                </Link>
+                <Link className="btn btn-secondary" to={`/projects/${project.id}/settings`}>
+                  Settings
                 </Link>
                 <button
                   type="button"

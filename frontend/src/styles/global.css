@@ -436,7 +436,7 @@ kbd {
 }
 .pill-completed { background: color-mix(in srgb, var(--success) 18%, transparent); color: var(--success); }
 .pill-running, .pill-pending { background: color-mix(in srgb, var(--primary) 18%, transparent); color: var(--primary); }
-.pill-failed, .pill-false_negative { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); }
+.pill-failed, .pill-false_negative, .pill-misclassified { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); }
 .pill-stopped, .pill-low_confidence, .pill-false_positive { background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--warning); }
 
 .empty-state { text-align: center; padding: 48px 20px; color: var(--text-muted); }
@@ -554,3 +554,101 @@ kbd {
 }
 .smart-dot-positive { background: #30d158; }
 .smart-dot-negative { background: #ff3b30; }
+
+/* --- Project task types, templates, attributes ------------------------ */
+.template-row { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0 6px; }
+.chip {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.chip:hover { border-color: var(--primary); }
+.chip.active { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
+
+.task-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 8px;
+  margin: 12px 0;
+}
+.task-option {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  cursor: pointer;
+  background: var(--surface);
+}
+.task-option:hover { border-color: var(--primary); }
+.task-option.active { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.task-option input { position: absolute; opacity: 0; pointer-events: none; }
+.task-option:focus-within { outline: 2px solid var(--primary); outline-offset: 1px; }
+.task-option-title { font-weight: 600; }
+
+.task-badge { vertical-align: middle; font-weight: 500; }
+.task-detect { color: var(--primary); }
+.task-segment { color: var(--success); }
+.task-classify { color: var(--warning); }
+
+.package-import-toggle { margin-top: 8px; }
+
+.attribute-editor { display: flex; flex-direction: column; gap: 8px; }
+.attribute-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) minmax(110px, 1fr) 120px minmax(160px, 2fr) auto auto;
+  gap: 8px;
+  align-items: end;
+}
+@media (max-width: 900px) {
+  .attribute-row { grid-template-columns: 1fr 1fr; }
+}
+.checkbox-field { display: flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; }
+
+.attributes-panel { display: flex; flex-direction: column; gap: 8px; }
+.attributes-panel .field { min-width: 0; }
+.attribute-missing { color: var(--warning); font-size: 11px; }
+
+.class-picker { display: flex; flex-direction: column; gap: 4px; }
+.class-picker button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 8px 10px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.class-picker button:hover { border-color: var(--primary); }
+.class-picker button.active { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); font-weight: 600; }
+.class-picker .swatch { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+.class-picker kbd { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--text-muted); }
+
+.classify-stage { position: relative; display: flex; align-items: center; justify-content: center; height: 100%; min-height: 300px; }
+.classify-stage img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.classify-label {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  color: #fff;
+  font-weight: 600;
+  font-size: 14px;
+  box-shadow: var(--shadow);
+}
+.classify-label.unset { background: rgba(0, 0, 0, 0.55); font-weight: 400; }
+
+.top-classes { display: flex; flex-direction: column; gap: 4px; }
+.top-class { display: grid; grid-template-columns: minmax(80px, 140px) 1fr 48px; gap: 8px; align-items: center; font-size: 13px; }
+.top-class-bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.top-class-bar > span { display: block; height: 100%; background: var(--primary); }

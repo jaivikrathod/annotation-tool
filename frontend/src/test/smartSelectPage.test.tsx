@@ -35,7 +35,8 @@ const project = {
 
 const image: ImageMeta = {
   id: 5, project_id: 1, filename: 'holding_test.jpg', file_path: '/photos/holding_test.jpg',
-  width: 640, height: 480, is_annotated: false, annotation_count: 0, split: null, created_at: '',
+  width: 640, height: 480, is_annotated: false, annotation_count: 0, split: null,
+  attributes: {}, created_at: '',
 }
 
 /** The "model" finds a 100x80 test kit around the click. */

@@ -1,9 +1,16 @@
-/** Dataset page: statistics, validation, generation, preview and export. */
+/**
+ * Dataset page: statistics, validation, generation, preview and export.
+ *
+ * Split ratios start from the project's settings, and the export format
+ * follows the project's task: YOLO boxes, YOLO polygons, or one folder per
+ * class for classification.
+ */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 
 import { ErrorBanner, Spinner, StatCard, ValidationSummary } from '../components/Common'
+import { annotationNoun } from './Projects'
 import { api, ApiError } from '../services/api'
 import type {
   Dataset,
@@ -32,6 +39,7 @@ export function DatasetPage() {
   const [importPath, setImportPath] = useState('')
   const [hasModel, setHasModel] = useState(false)
   const [autoConf, setAutoConf] = useState(0.25)
+  const seeded = useRef(false)
 
   const load = useCallback(async () => {
     try {
@@ -41,6 +49,18 @@ export function DatasetPage() {
         api.listDatasets(id),
       ])
       setProject(loadedProject)
+      // Seed the form from the project's defaults on first load only, so a
+      // reload after generating never overwrites what the user typed.
+      if (!seeded.current) {
+        seeded.current = true
+        const defaults = loadedProject.settings.split
+        setSplit({
+          train: Math.round(defaults.train * 100),
+          val: Math.round(defaults.val * 100),
+          test: Math.round(defaults.test * 100),
+        })
+        setLabelFormat(loadedProject.task === 'segment' ? 'segment' : 'detect')
+      }
       setStats(loadedStats)
       setDatasets(loadedDatasets)
     } catch (cause) {
@@ -76,6 +96,8 @@ export function DatasetPage() {
   const splitValid = Math.abs(splitTotal - 100) < 0.01
 
   if (!project || !stats) return <Spinner label="Loading dataset…" />
+  const classify = project.task === 'classify'
+  const noun = annotationNoun(project.task)
 
   return (
     <div className="page">
@@ -88,13 +110,13 @@ export function DatasetPage() {
           <StatCard label="Total images" value={stats.total_images} />
           <StatCard label="Annotated" value={stats.annotated_images} />
           <StatCard label="Unannotated" value={stats.unannotated_images} />
-          <StatCard label="Total boxes" value={stats.total_annotations} />
+          <StatCard label={`Total ${noun.toLowerCase()}`} value={stats.total_annotations} />
           <StatCard label="Classes" value={stats.class_count} />
         </div>
         {Object.keys(stats.per_class_counts).length > 0 && (
           <table className="table">
             <thead>
-              <tr><th>Class</th><th>Boxes</th></tr>
+              <tr><th>Class</th><th>{classify ? 'Images' : noun}</th></tr>
             </thead>
             <tbody>
               {Object.entries(stats.per_class_counts).map(([name, count]) => (
@@ -191,7 +213,7 @@ export function DatasetPage() {
       </section>
 
       <section className="card">
-        <h3>2. Generate YOLO dataset</h3>
+        <h3>2. Generate {classify ? 'classification' : 'YOLO'} dataset</h3>
         <p className="muted">
           Creates an immutable snapshot under <code>data/datasets/</code>. Previous versions are
           kept so any past training run stays reproducible.
@@ -222,25 +244,37 @@ export function DatasetPage() {
               onChange={(event) => setSeed(Number(event.target.value))}
             />
           </label>
-          <label className="field">
-            <span>Labels</span>
-            <select
-              className="input"
-              value={labelFormat}
-              onChange={(event) => setLabelFormat(event.target.value as 'detect' | 'segment')}
-            >
-              <option value="detect">Boxes (detection)</option>
-              <option value="segment">Polygons (segmentation)</option>
-            </select>
-          </label>
+          {!classify && (
+            <label className="field">
+              <span>Labels</span>
+              <select
+                className="input"
+                value={labelFormat}
+                onChange={(event) => setLabelFormat(event.target.value as 'detect' | 'segment')}
+              >
+                <option value="detect">Boxes (detection)</option>
+                <option value="segment">Polygons (segmentation)</option>
+              </select>
+            </label>
+          )}
         </div>
         {!splitValid && (
           <p className="error-text">Splits must add up to 100% (currently {splitTotal}%).</p>
         )}
-        <p className="muted small">
-          <strong>Polygons</strong> export Smart Select outlines (plain boxes become rectangles);
-          detection training accepts either format.
-        </p>
+        {classify ? (
+          <p className="muted small">
+            Images are copied into <code>train/&lt;class&gt;/</code>, <code>val/&lt;class&gt;/</code>{' '}
+            and <code>test/&lt;class&gt;/</code>, split per class so every class reaches validation.
+            Images without a class are left out.
+          </p>
+        ) : (
+          <p className="muted small">
+            <strong>Polygons</strong> export Smart Select outlines (plain boxes become rectangles).
+            {project.task === 'segment'
+              ? ' This is a segmentation project, so polygons are required to train its model.'
+              : ' Detection training accepts either format.'}
+          </p>
+        )}
         <p className="muted small">
           The seed makes the split deterministic: the same seed always produces the same
           partition, and no image ever lands in two splits.
@@ -259,7 +293,7 @@ export function DatasetPage() {
                   test: split.test / 100,
                 },
                 seed,
-                label_format: labelFormat,
+                label_format: classify ? null : labelFormat,
               })
               await load()
             })
@@ -350,11 +384,18 @@ export function DatasetPage() {
       </section>
 
       <section className="card">
-        <h3>Import an existing YOLO dataset</h3>
-        <p className="muted">
-          Point at a folder containing <code>data.yaml</code>, <code>images/</code> and{' '}
-          <code>labels/</code> to migrate from another annotation tool.
-        </p>
+        <h3>Import an existing {classify ? 'classification' : 'YOLO'} dataset</h3>
+        {classify ? (
+          <p className="muted">
+            Point at a folder of class folders (<code>cat/</code>, <code>dog/</code>…), optionally
+            inside <code>train/</code>/<code>val/</code>. Each folder name becomes a class.
+          </p>
+        ) : (
+          <p className="muted">
+            Point at a folder containing <code>data.yaml</code>, <code>images/</code> and{' '}
+            <code>labels/</code> to migrate from another annotation tool.
+          </p>
+        )}
         <div className="form-row">
           <input
             className="input grow"

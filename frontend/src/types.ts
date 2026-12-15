@@ -22,11 +22,67 @@ export interface ProjectStats {
   completion_percent: number
 }
 
+/** What a project's labels mean; decides tools, export format and model. */
+export type TaskType = 'detect' | 'segment' | 'classify'
+
+export const TASK_LABELS: Record<TaskType, string> = {
+  detect: 'Object detection',
+  segment: 'Instance segmentation',
+  classify: 'Image classification',
+}
+
+export const TASK_HINTS: Record<TaskType, string> = {
+  detect: 'Draw boxes around objects. Trains a YOLO detector.',
+  segment: 'Outline objects with polygons or Smart Select. Trains a YOLO segmentation model.',
+  classify: 'Give each whole image one class. Trains a YOLO classifier.',
+}
+
+export interface SplitDefaults {
+  train: number
+  val: number
+  test: number
+}
+
+export interface ProjectSettings {
+  model_size: 'nano' | 'small' | 'medium' | 'large'
+  imgsz: number | null
+  epochs: number
+  batch_size: number
+  split: SplitDefaults
+}
+
+export type AttributeType = 'select' | 'boolean' | 'text' | 'number'
+
+/** One image-level field filled in for every image, e.g. a test result. */
+export interface AttributeDefinition {
+  key: string
+  label: string
+  type: AttributeType
+  options: string[]
+  required: boolean
+}
+
+export type AttributeValue = string | number | boolean
+export type AttributeValues = Record<string, AttributeValue>
+
+export interface ProjectTemplate {
+  key: string
+  name: string
+  description: string
+  task: TaskType
+  classes: string[]
+  attribute_schema: AttributeDefinition[]
+  settings: ProjectSettings
+}
+
 export interface Project {
   id: number
   name: string
   slug: string
   description: string
+  task: TaskType
+  settings: ProjectSettings
+  attribute_schema: AttributeDefinition[]
   created_at: string
   updated_at: string
   classes: ClassLabel[]
@@ -43,6 +99,7 @@ export interface ImageMeta {
   is_annotated: boolean
   annotation_count: number
   split: string | null
+  attributes: AttributeValues
   created_at: string
 }
 
@@ -184,6 +241,7 @@ export interface ModelOption {
   label: string
   description: string
   is_default: boolean
+  task?: TaskType
 }
 
 export interface TrainingRun {
@@ -224,6 +282,14 @@ export interface TrainingMetrics {
   recall: number | null
   map50: number | null
   map50_95: number | null
+  train_seg_loss?: number | null
+  val_seg_loss?: number | null
+  mask_map50?: number | null
+  mask_map50_95?: number | null
+  train_loss?: number | null
+  val_loss?: number | null
+  top1?: number | null
+  top5?: number | null
 }
 
 export interface TrainingStatus {
@@ -257,6 +323,11 @@ export interface EvaluationResult {
   recall: number | null
   map50: number | null
   map50_95: number | null
+  mask_map50?: number | null
+  mask_map50_95?: number | null
+  top1?: number | null
+  top5?: number | null
+  task?: TaskType
   per_class: Record<string, unknown>[]
   artifacts: Record<string, string>
 }
@@ -266,6 +337,13 @@ export interface Detection {
   class_name: string
   confidence: number
   bbox: { x1: number; y1: number; x2: number; y2: number }
+  polygon?: Polygon | null
+}
+
+export interface ClassScore {
+  class_id: number
+  class_name: string
+  confidence: number
 }
 
 export interface ImageResult {
@@ -274,6 +352,7 @@ export interface ImageResult {
   width: number
   height: number
   detections: Detection[]
+  top_classes?: ClassScore[]
   annotated_path: string | null
   error: string | null
 }
@@ -419,4 +498,18 @@ export interface SmartSelectStatus {
   cached_images: number
   allowed_models: string[]
   last_error: string | null
+}
+
+export interface InterchangeResult {
+  imported_images: number
+  imported_annotations: number
+  created_classes: string[]
+  skipped: number
+  errors: string[]
+}
+
+export interface PackageImportResponse {
+  project_id: number
+  project_name: string
+  result: InterchangeResult
 }

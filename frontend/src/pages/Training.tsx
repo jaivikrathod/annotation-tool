@@ -2,7 +2,9 @@
  * Training page: configure a run, watch real metrics live, evaluate the result.
  *
  * Every number shown here is read from the Ultralytics results CSV or the
- * validator — nothing is simulated.
+ * validator — nothing is simulated. Which numbers are shown depends on the
+ * project's task: mAP for detection, box and mask mAP for segmentation,
+ * top-1/top-5 accuracy for classification.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -18,11 +20,24 @@ import type {
   EvaluationResult,
   ModelOption,
   Project,
+  TaskType,
   TrainingRun,
   TrainingStatus,
 } from '../types'
 
 const POLL_INTERVAL = 3000
+
+/** The single number that best summarises a run of each task. */
+const HEADLINE: Record<TaskType, { key: string; label: string }> = {
+  detect: { key: 'map50', label: 'mAP50' },
+  segment: { key: 'mask_map50', label: 'Mask mAP50' },
+  classify: { key: 'top1', label: 'Top-1 acc.' },
+}
+
+function headlineValue(task: TaskType, metrics: Record<string, unknown> | undefined) {
+  const value = metrics?.[HEADLINE[task].key]
+  return typeof value === 'number' ? value : null
+}
 
 export function TrainingPage() {
   const { projectId } = useParams<{ projectId: string }>()
@@ -53,25 +68,34 @@ export function TrainingPage() {
   })
 
   const pollTimer = useRef<number | null>(null)
+  const seeded = useRef(false)
 
   const load = useCallback(async () => {
     try {
-      const [loadedProject, loadedDatasets, loadedRuns, loadedDevices, options] =
-        await Promise.all([
-          api.getProject(id),
-          api.listDatasets(id),
-          api.listTrainingRuns(id),
-          api.devices(),
-          api.modelOptions(),
-        ])
+      const loadedProject = await api.getProject(id)
+      const [loadedDatasets, loadedRuns, loadedDevices, options] = await Promise.all([
+        api.listDatasets(id),
+        api.listTrainingRuns(id),
+        api.devices(),
+        api.modelOptions(loadedProject.task),
+      ])
       setProject(loadedProject)
       setDatasets(loadedDatasets)
       setRuns(loadedRuns)
       setDevices(loadedDevices)
       setModelOptions(options)
+      const defaults = seeded.current ? null : loadedProject.settings
+      seeded.current = true
       setForm((current) => ({
         ...current,
         datasetId: current.datasetId ?? loadedDatasets[0]?.id ?? null,
+        // The project's training defaults pre-fill the form once.
+        ...(defaults && {
+          modelSize: defaults.model_size,
+          epochs: defaults.epochs,
+          imgsz: defaults.imgsz ?? current.imgsz,
+          batchSize: defaults.batch_size,
+        }),
       }))
 
       // Resume watching a run that is still going (e.g. after a page reload).
@@ -150,6 +174,7 @@ export function TrainingPage() {
   const isRunning = status?.status === 'running' || status?.status === 'pending'
 
   if (!project) return <Spinner label="Loading training…" />
+  const task = project.task ?? 'detect'
 
   return (
     <div className="page">
@@ -248,8 +273,8 @@ export function TrainingPage() {
                     {completedRuns.map((item) => (
                       <option key={item.run_id} value={item.run_id}>
                         {item.run_id} — {item.current_epoch} epochs
-                        {item.metrics && typeof item.metrics.map50 === 'number'
-                          ? ` (mAP50 ${(item.metrics.map50 as number).toFixed(3)})`
+                        {headlineValue(task, item.metrics) !== null
+                          ? ` (${HEADLINE[task].label} ${headlineValue(task, item.metrics)?.toFixed(3)})`
                           : ''}
                       </option>
                     ))}
@@ -358,36 +383,79 @@ export function TrainingPage() {
             <div className="banner banner-error">{status.error_message}</div>
           )}
 
-          <div className="metric-grid">
-            <Metric label="Precision" value={status.latest.precision} />
-            <Metric label="Recall" value={status.latest.recall} />
-            <Metric label="mAP50" value={status.latest.map50} />
-            <Metric label="mAP50-95" value={status.latest.map50_95} />
-            <Metric label="Train box loss" value={status.latest.train_box_loss} />
-            <Metric label="Val box loss" value={status.latest.val_box_loss} />
-          </div>
+          {task === 'classify' ? (
+            <>
+              <div className="metric-grid">
+                <Metric label="Top-1 accuracy" value={status.latest.top1} />
+                <Metric label="Top-5 accuracy" value={status.latest.top5} />
+                <Metric label="Train loss" value={status.latest.train_loss} />
+                <Metric label="Val loss" value={status.latest.val_loss} />
+              </div>
+              <div className="chart-grid">
+                <TrainingChart
+                  title="Loss"
+                  history={status.history}
+                  series={[
+                    { key: 'train_loss', label: 'train', color: '#0a84ff' },
+                    { key: 'val_loss', label: 'val', color: '#ff9f0a' },
+                  ]}
+                />
+                <TrainingChart
+                  title="Accuracy"
+                  history={status.history}
+                  series={[
+                    { key: 'top1', label: 'top-1', color: '#30d158' },
+                    { key: 'top5', label: 'top-5', color: '#64d2ff' },
+                  ]}
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="metric-grid">
+                <Metric label="Precision" value={status.latest.precision} />
+                <Metric label="Recall" value={status.latest.recall} />
+                <Metric label="Box mAP50" value={status.latest.map50} />
+                <Metric label="Box mAP50-95" value={status.latest.map50_95} />
+                {task === 'segment' && (
+                  <>
+                    <Metric label="Mask mAP50" value={status.latest.mask_map50} />
+                    <Metric label="Mask mAP50-95" value={status.latest.mask_map50_95} />
+                  </>
+                )}
+                <Metric label="Train box loss" value={status.latest.train_box_loss} />
+                <Metric label="Val box loss" value={status.latest.val_box_loss} />
+              </div>
 
-          <div className="chart-grid">
-            <TrainingChart
-              title="Loss"
-              history={status.history}
-              series={[
-                { key: 'train_box_loss', label: 'train box', color: '#0a84ff' },
-                { key: 'val_box_loss', label: 'val box', color: '#ff9f0a' },
-                { key: 'train_cls_loss', label: 'train cls', color: '#bf5af2' },
-              ]}
-            />
-            <TrainingChart
-              title="Accuracy"
-              history={status.history}
-              series={[
-                { key: 'map50', label: 'mAP50', color: '#30d158' },
-                { key: 'map50_95', label: 'mAP50-95', color: '#64d2ff' },
-                { key: 'precision', label: 'precision', color: '#ff375f' },
-                { key: 'recall', label: 'recall', color: '#ffd60a' },
-              ]}
-            />
-          </div>
+              <div className="chart-grid">
+                <TrainingChart
+                  title="Loss"
+                  history={status.history}
+                  series={[
+                    { key: 'train_box_loss', label: 'train box', color: '#0a84ff' },
+                    { key: 'val_box_loss', label: 'val box', color: '#ff9f0a' },
+                    { key: 'train_cls_loss', label: 'train cls', color: '#bf5af2' },
+                    ...(task === 'segment'
+                      ? [{ key: 'train_seg_loss' as const, label: 'train mask', color: '#30d158' }]
+                      : []),
+                  ]}
+                />
+                <TrainingChart
+                  title="Accuracy"
+                  history={status.history}
+                  series={[
+                    { key: 'map50', label: 'box mAP50', color: '#30d158' },
+                    { key: 'map50_95', label: 'box mAP50-95', color: '#64d2ff' },
+                    ...(task === 'segment'
+                      ? [{ key: 'mask_map50' as const, label: 'mask mAP50', color: '#bf5af2' }]
+                      : []),
+                    { key: 'precision', label: 'precision', color: '#ff375f' },
+                    { key: 'recall', label: 'recall', color: '#ffd60a' },
+                  ]}
+                />
+              </div>
+            </>
+          )}
 
           {status.log_tail.length > 0 && (
             <details>
@@ -435,10 +503,25 @@ export function TrainingPage() {
         <section className="card">
           <h3>Evaluation — {evaluation.split} split</h3>
           <div className="metric-grid">
-            <Metric label="Precision" value={evaluation.precision} />
-            <Metric label="Recall" value={evaluation.recall} />
-            <Metric label="mAP50" value={evaluation.map50} />
-            <Metric label="mAP50-95" value={evaluation.map50_95} />
+            {evaluation.task === 'classify' ? (
+              <>
+                <Metric label="Top-1 accuracy" value={evaluation.top1} />
+                <Metric label="Top-5 accuracy" value={evaluation.top5} />
+              </>
+            ) : (
+              <>
+                <Metric label="Precision" value={evaluation.precision} />
+                <Metric label="Recall" value={evaluation.recall} />
+                <Metric label="Box mAP50" value={evaluation.map50} />
+                <Metric label="Box mAP50-95" value={evaluation.map50_95} />
+                {evaluation.task === 'segment' && (
+                  <>
+                    <Metric label="Mask mAP50" value={evaluation.mask_map50} />
+                    <Metric label="Mask mAP50-95" value={evaluation.mask_map50_95} />
+                  </>
+                )}
+              </>
+            )}
           </div>
           <div className="artifact-grid">
             {Object.entries(evaluation.artifacts).map(([key, path]) => (
@@ -489,7 +572,7 @@ export function TrainingPage() {
             <thead>
               <tr>
                 <th>Run</th><th>Status</th><th>Mode</th><th>Epochs</th>
-                <th>mAP50</th><th>Weights</th><th>Started</th><th></th>
+                <th>{HEADLINE[task].label}</th><th>Weights</th><th>Started</th><th></th>
               </tr>
             </thead>
             <tbody>
@@ -504,9 +587,7 @@ export function TrainingPage() {
                   </td>
                   <td>{item.current_epoch}/{item.epochs}</td>
                   <td>
-                    {typeof item.metrics?.map50 === 'number'
-                      ? (item.metrics.map50 as number).toFixed(4)
-                      : '—'}
+                    {headlineValue(task, item.metrics)?.toFixed(4) ?? '—'}
                   </td>
                   <td>{item.best_weights_path ? 'best.pt + last.pt' : '—'}</td>
                   <td>{item.started_at ? new Date(item.started_at).toLocaleString() : '—'}</td>
