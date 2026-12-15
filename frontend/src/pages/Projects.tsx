@@ -111,7 +111,7 @@ export function ProjectsPage() {
             <span>Project name</span>
             <input
               className="input"
-              placeholder="Pregnancy Test Detection"
+              placeholder="Fruit Detection"
               value={name}
               onChange={(event) => setName(event.target.value)}
             />
@@ -120,7 +120,7 @@ export function ProjectsPage() {
             <span>Classes (comma separated, optional)</span>
             <input
               className="input"
-              placeholder="pregnancy_test_kit, test_strip"
+              placeholder="apple, banana"
               value={classNames}
               onChange={(event) => setClassNames(event.target.value)}
             />
@@ -199,7 +199,7 @@ export function ProjectsPage() {
                     <span>Absolute path to a local image folder</span>
                     <input
                       className="input"
-                      placeholder="/home/you/photos/pregnancy_tests"
+                      placeholder="/home/you/photos/fruit"
                       value={importPath}
                       onChange={(event) => setImportPath(event.target.value)}
                       autoFocus

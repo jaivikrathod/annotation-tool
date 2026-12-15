@@ -48,7 +48,7 @@ All request and response bodies are JSON validated by Pydantic. Errors return:
 
 ```jsonc
 // POST /api/projects
-{ "name": "Pregnancy Test Detection", "description": "", "classes": ["pregnancy_test_kit"] }
+{ "name": "Fruit Detection", "description": "", "classes": ["apple"] }
 ```
 
 ## Classes
@@ -280,13 +280,13 @@ Response:
 ```jsonc
 {
   "run_id": "pred_20260914_161200",
-  "output_dir": "/…/data/predictions/pregnancy-test-detection/pred_20260914_161200",
+  "output_dir": "/…/data/predictions/fruit-detection/pred_20260914_161200",
   "image_count": 1, "detection_count": 1,
   "results": [{
     "image": "new_test.jpg",
     "width": 1920, "height": 1080,
     "detections": [{
-      "class_id": 0, "class_name": "pregnancy_test_kit", "confidence": 0.94,
+      "class_id": 0, "class_name": "apple", "confidence": 0.94,
       "bbox": { "x1": 120, "y1": 250, "x2": 450, "y2": 520 }
     }],
     "annotated_path": "/…/annotated/new_test.jpg",

@@ -163,7 +163,7 @@ cd backend
 export PYTHONPATH=.
 
 # --- Version 1: 500 images ---------------------------------------------
-python -m app.cli create-project "Pregnancy Test Detection" -c pregnancy_test_kit
+python -m app.cli create-project "Fruit Detection" -c apple
 python -m app.cli import-images 1 ~/photos/batch1        # 500 images
 #   ... annotate in the web UI ...
 python -m app.cli generate-dataset 1                     # -> dataset v1

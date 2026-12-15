@@ -208,7 +208,7 @@ The engine is behind an interface (`backend/app/services/segmentation/base.py`).
 A different promptable model only needs a `SegmentationEngine` implementation
 that accepts point/box prompts in image pixels and returns full-resolution
 masks. The API, frontend, editor and storage do not change. A future
-text-prompted detector ("find every pregnancy test") would produce box prompts
+text-prompted detector ("find every apple") would produce box prompts
 for the same engine.
 
 ## 8. Hardware requirements

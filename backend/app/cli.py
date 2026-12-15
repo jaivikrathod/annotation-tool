@@ -3,7 +3,7 @@
 Every command calls the same service layer the REST API uses, so there is
 exactly one implementation of each behaviour::
 
-    python -m app.cli create-project "Pregnancy Test Detection" -c pregnancy_test_kit
+    python -m app.cli create-project "Fruit Detection" -c apple
     python -m app.cli import-images 1 ~/photos
     python -m app.cli validate-dataset 1
     python -m app.cli generate-dataset 1

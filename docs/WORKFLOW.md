@@ -16,14 +16,14 @@ Create Project → Add Classes → Import Images → Annotate → Generate Datas
 Give it a name and, optionally, comma-separated class names:
 
 ```
-Name:    Pregnancy Test Detection
-Classes: pregnancy_test_kit
+Name:    Fruit Detection
+Classes: apple
 ```
 
 Each project keeps its own images, classes, datasets, models, predictions and
 training history, so unrelated work never mixes.
 
-CLI: `python -m app.cli create-project "Pregnancy Test Detection" -c pregnancy_test_kit`
+CLI: `python -m app.cli create-project "Fruit Detection" -c apple`
 
 ---
 
@@ -32,8 +32,8 @@ CLI: `python -m app.cli create-project "Pregnancy Test Detection" -c pregnancy_t
 Classes can be added at any time, from the Projects page or the right-hand panel
 while annotating.
 
-**Naming:** spaces become underscores, so `pregnancy test kit` →
-`pregnancy_test_kit`. The name is what appears in `data.yaml` and in
+**Naming:** spaces become underscores, so `green apple` →
+`green_apple`. The name is what appears in `data.yaml` and in
 predictions.
 
 **Important:** class indices are permanent. Class 0 stays class 0 forever, even
@@ -47,7 +47,7 @@ trained models meaningful.
 **Projects page** → *Import folder* → type the absolute path:
 
 ```
-/home/you/photos/pregnancy_tests
+/home/you/photos/fruit
 ```
 
 - Subfolders are searched recursively.
@@ -57,7 +57,7 @@ trained models meaningful.
 - Unreadable files are reported and skipped rather than aborting the import.
 - **Images are read in place.** Nothing is copied or uploaded.
 
-CLI: `python -m app.cli import-images 1 ~/photos/pregnancy_tests`
+CLI: `python -m app.cli import-images 1 ~/photos/fruit`
 
 ---
 
@@ -71,7 +71,7 @@ classes on the right.
 2. Click and drag on the image around the object.
 3. The box is created and selected.
 
-For the worked example: draw the box tightly around the **pregnancy test kit**
+For the worked example: draw the box tightly around the **apple**
 itself — not around the person holding it. The model learns *where the kit is*,
 so the box should contain the kit and as little else as possible.
 
@@ -230,7 +230,7 @@ pick a file, type an image path, or point at a folder for batch inference.
 Results show the class, the confidence and the box, e.g.
 
 ```
-pregnancy_test_kit   confidence: 0.94
+apple   confidence: 0.94
 bbox: (120, 250) → (450, 520)
 ```
 

@@ -94,7 +94,7 @@ demo: ## Generate synthetic demo images to try the pipeline
 	$(PYTHON) scripts/make_demo_data.py --output /tmp/od_demo_images --count 40
 	@echo ""
 	@echo "Now try:"
-	@echo "  cd backend && PYTHONPATH=. ../$(PYTHON) -m app.cli create-project Demo -c pregnancy_test_kit"
+	@echo "  cd backend && PYTHONPATH=. ../$(PYTHON) -m app.cli create-project Demo -c apple"
 	@echo "  cd backend && PYTHONPATH=. ../$(PYTHON) -m app.cli import-images 1 /tmp/od_demo_images"
 
 # --- Cleaning -------------------------------------------------------------

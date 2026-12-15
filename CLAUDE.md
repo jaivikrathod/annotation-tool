@@ -13,10 +13,10 @@ application for annotating images with bounding boxes, generating YOLO
 datasets, training object-detection models, and running inference — entirely on
 the user's own Linux machine.
 
-The originating use case is detecting **pregnancy test kits** in photographs
-that may contain people. Those images are private and must never leave the
-machine. The application is not limited to that use case: classes are fully
-user-defined.
+It is a general-purpose tool: each **project** chooses its own task type
+(object detection, instance segmentation or image classification), its own
+classes, its own per-image attributes and its own training defaults. Images
+are often private (they may contain people) and must never leave the machine.
 
 ---
 

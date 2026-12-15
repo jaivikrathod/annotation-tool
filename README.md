@@ -56,16 +56,16 @@ datasets, train detection models and run inference — all on your own machine.
 
 ### Example
 
-An image of a person holding a pregnancy test kit. You draw one box around the
-**kit** and label it `pregnancy_test_kit`. After training, the model finds the
-kit in new photographs:
+A photo of a fruit bowl. You draw one box around each **apple** and label it
+`apple`. After training, the model finds apples in new photographs:
 
 ```
-pregnancy_test_kit   confidence: 0.94
+apple   confidence: 0.94
 bbox: (120, 250) → (450, 520)
 ```
 
-Classes are entirely user-defined — nothing about pregnancy tests is hard-coded.
+Classes, task type (detect / segment / classify) and per-image attributes are
+all defined per project — nothing about any one use case is hard-coded.
 
 ---
 
@@ -217,8 +217,8 @@ Detailed guide: [`docs/WORKFLOW.md`](docs/WORKFLOW.md).
 On the **Projects** page, enter a name and optional comma-separated classes:
 
 ```
-Name:    Pregnancy Test Detection
-Classes: pregnancy_test_kit
+Name:    Fruit Detection
+Classes: apple
 ```
 
 Class indices are permanent — class 0 stays class 0 forever, so old datasets and
@@ -229,7 +229,7 @@ models keep their meaning.
 *Import folder* → enter an **absolute path**:
 
 ```
-/home/you/photos/pregnancy_tests
+/home/you/photos/fruit
 ```
 
 Subfolders are searched recursively. Supported: `.jpg .jpeg .png .webp .bmp`.
@@ -377,7 +377,7 @@ On the **Inference** tab, pick a model and a confidence threshold, then choose a
 file, a path, or a folder for batch inference.
 
 ```
-pregnancy_test_kit   confidence: 0.94
+apple   confidence: 0.94
 bbox: (120, 250) → (450, 520)
 ```
 
@@ -445,7 +445,7 @@ PY=../.venv/bin/python
 
 $PY -m app.cli info                                    # configuration
 $PY -m app.cli devices                                 # detected hardware
-$PY -m app.cli create-project "Pregnancy Test Detection" -c pregnancy_test_kit
+$PY -m app.cli create-project "Fruit Detection" -c apple
 $PY -m app.cli list-projects
 $PY -m app.cli add-class 1 test_strip
 $PY -m app.cli import-images 1 ~/photos/tests
