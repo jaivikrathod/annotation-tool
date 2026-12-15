@@ -28,7 +28,8 @@ class SplitConfig(BaseModel):
 class DatasetGenerateRequest(BaseModel):
     """Options for generating a new immutable dataset version."""
 
-    split: SplitConfig = Field(default_factory=SplitConfig)
+    #: Omitted means "the project's default split" (Project settings).
+    split: SplitConfig | None = None
     seed: int = 42
     #: Include reviewed images that have no boxes as YOLO background examples.
     include_background_images: bool = True
@@ -36,9 +37,10 @@ class DatasetGenerateRequest(BaseModel):
     copy_images: bool = True
     version: str | None = None
     #: "detect" writes boxes. "segment" writes polygons (Smart Select outlines;
-    #: plain boxes become rectangles). Ultralytics detection training accepts
-    #: both, so either format trains the same detector.
-    label_format: Literal["detect", "segment"] = "detect"
+    #: plain boxes become rectangles). Omitted means "follow the project's
+    #: task". Ignored for classification projects, which are written as one
+    #: folder per class.
+    label_format: Literal["detect", "segment"] | None = None
 
 
 class SplitCounts(BaseModel):

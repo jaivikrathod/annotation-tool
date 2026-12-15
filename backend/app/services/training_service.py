@@ -54,6 +54,14 @@ _CSV_COLUMNS = {
     "metrics/recall(B)": "recall",
     "metrics/mAP50(B)": "map50",
     "metrics/mAP50-95(B)": "map50_95",
+    "train/seg_loss": "train_seg_loss",
+    "val/seg_loss": "val_seg_loss",
+    "metrics/mAP50(M)": "mask_map50",
+    "metrics/mAP50-95(M)": "mask_map50_95",
+    "train/loss": "train_loss",
+    "val/loss": "val_loss",
+    "metrics/accuracy_top1": "top1",
+    "metrics/accuracy_top5": "top5",
 }
 
 
@@ -74,9 +82,18 @@ class TrainingService:
                 "Stop it before starting another."
             )
 
+        from app.services.project_service import ProjectService
+
         dataset = self._resolve_dataset(project, payload)
         base_model, base_run_id = self._resolve_base_model(project, payload)
         device = resolve_device(payload.device)
+        imgsz = payload.imgsz or ProjectService.settings_for(project).imgsz or 640
+        # Detection/segmentation train from data.yaml; classification from the
+        # dataset directory itself (one sub-folder per split and class).
+        data_source = (
+            dataset.root_path if project.task == "classify"
+            else str(Path(dataset.root_path) / "data.yaml")
+        )
 
         run_id = self._new_run_id()
         output_dir = self.settings.models_dir / project.slug / run_id
@@ -91,14 +108,16 @@ class TrainingService:
             base_model=base_model,
             base_run_id=base_run_id,
             epochs=payload.epochs,
-            imgsz=payload.imgsz,
+            imgsz=imgsz,
             batch_size=payload.batch_size,
             learning_rate=payload.learning_rate,
             device=device,
             workers=payload.workers,
             output_dir=str(output_dir),
             config={
+                "task": project.task,
                 "data_yaml": str(Path(dataset.root_path) / "data.yaml"),
+                "data": data_source,
                 "dataset_version": dataset.version,
                 "dataset_counts": {
                     "train": dataset.train_count,
@@ -106,7 +125,7 @@ class TrainingService:
                     "test": dataset.test_count,
                 },
                 "epochs": payload.epochs,
-                "imgsz": payload.imgsz,
+                "imgsz": imgsz,
                 "batch": payload.batch_size,
                 "lr0": payload.learning_rate,
                 "device": device,
@@ -409,6 +428,12 @@ class TrainingService:
             raise TrainingError(
                 f"Dataset {dataset.version} is missing data.yaml. Re-generate it."
             )
+        dataset_task = (dataset.config or {}).get("task", "detect")
+        if (dataset_task == "classify") != (project.task == "classify"):
+            raise TrainingError(
+                f"Dataset {dataset.version} was generated for a different task. "
+                "Generate a new dataset for this project's current task."
+            )
         return dataset
 
     def _resolve_base_model(
@@ -423,9 +448,15 @@ class TrainingService:
             base_run = self.get_run(payload.base_run_id)
             if base_run.project_id != project.id:
                 raise TrainingError("The selected model belongs to a different project")
+            base_task = (base_run.config or {}).get("task", "detect")
+            if base_task != project.task:
+                raise TrainingError(
+                    f"The selected model was trained for {base_task!r}, but this "
+                    f"project is now {project.task!r}. Start from a pretrained model."
+                )
             return str(self.weights_for(base_run, "best")), base_run.run_id
 
-        return resolve_weights(payload.model_size), None
+        return resolve_weights(payload.model_size, project.task), None
 
     @staticmethod
     def _new_run_id() -> str:

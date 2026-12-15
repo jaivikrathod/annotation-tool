@@ -24,6 +24,7 @@ from app.errors import NotFoundError, ValidationError
 from app.models import Annotation, ClassLabel, Dataset, Image, Project
 from app.schemas.dataset import (
     DatasetGenerateRequest,
+    SplitConfig,
     DatasetStats,
     PreviewBox,
     PreviewSample,
@@ -34,6 +35,8 @@ from app.schemas.dataset import (
 )
 from app.services.annotation_service import AnnotationService
 from app.services.image_service import ImageService
+from app.tasks import label_format_for
+from app.utils.attributes import missing_required
 from app.utils.imaging import is_readable_image
 from app.utils.paths import iter_image_files, resolve_user_directory, unique_path
 from app.utils.polygons import clip_polygon, polygon_bbox
@@ -113,6 +116,8 @@ class DatasetService:
 
         seen_hashes: dict[str, str] = {}
         annotated_with_boxes = 0
+        classify = project.task == "classify"
+        schema = project.attribute_schema or []
 
         for image in images:
             path = Path(image.file_path)
@@ -140,8 +145,27 @@ class DatasetService:
                     seen_hashes[image.content_hash] = image.filename
 
             boxes = self.annotations.list_for_image(image.id)
+            if image.is_annotated and schema:
+                missing = missing_required(schema, image.attributes)
+                if missing:
+                    report.issues.append(
+                        ValidationIssue(
+                            level="warning", code="missing_attribute",
+                            message=f"{image.filename} is missing {', '.join(missing)}",
+                            image=image.filename,
+                        )
+                    )
             if boxes:
                 annotated_with_boxes += 1
+            elif image.is_annotated and classify:
+                report.issues.append(
+                    ValidationIssue(
+                        level="warning", code="unlabelled_image",
+                        message=f"{image.filename} is reviewed but has no class; "
+                                "it will be left out of the dataset",
+                        image=image.filename,
+                    )
+                )
             elif image.is_annotated:
                 report.issues.append(
                     ValidationIssue(
@@ -167,7 +191,11 @@ class DatasetService:
             report.issues.append(
                 ValidationIssue(
                     level="error", code="no_annotated_images",
-                    message="No annotated images found. Draw at least one box before training.",
+                    message=(
+                        "No labelled images found. Give at least one image a class before training."
+                        if classify else
+                        "No annotated images found. Draw at least one box before training."
+                    ),
                 )
             )
 
@@ -344,6 +372,11 @@ class DatasetService:
         if not classes:
             raise ValidationError("Add at least one class before generating a dataset")
 
+        payload = self._with_project_defaults(project, payload)
+        if project.task == "classify":
+            # Every image in a classification dataset needs a class folder.
+            payload = payload.model_copy(update={"include_background_images": False})
+
         candidates = self._selectable_images(project, payload.include_background_images)
         if not candidates:
             raise ValidationError(
@@ -351,6 +384,8 @@ class DatasetService:
             )
 
         assignments = self._split_images(candidates, payload)
+        if project.task == "classify":
+            return self._generate_classification(project, payload, classes, assignments)
         version = payload.version or self._next_version(project)
         root = unique_path(self.settings.datasets_dir / project.slug / version)
 
@@ -361,6 +396,7 @@ class DatasetService:
         counts = Counter()
         annotation_total = 0
         used_stems: dict[str, int] = {}
+        attribute_rows: list[tuple[str, Image]] = []
 
         for split, images in assignments.items():
             for image in images:
@@ -384,6 +420,7 @@ class DatasetService:
                 else:
                     destination.symlink_to(source)
 
+                attribute_rows.append((f"images/{split}/{destination.name}", image))
                 lines = self.annotations.to_yolo_lines(image, payload.label_format)
                 annotation_total += len(lines)
                 (root / "labels" / split / f"{stem}.txt").write_text(
@@ -392,6 +429,7 @@ class DatasetService:
                 counts[split] += 1
 
         self._write_data_yaml(root, classes)
+        self._write_attributes(root, project, attribute_rows)
 
         dataset = Dataset(
             project_id=project.id,
@@ -409,6 +447,7 @@ class DatasetService:
                 "include_background_images": payload.include_background_images,
                 "copy_images": payload.copy_images,
                 "label_format": payload.label_format,
+                "task": project.task,
                 "classes": {c.class_index: c.name for c in classes},
             },
         )
@@ -439,6 +478,175 @@ class DatasetService:
             dataset.version, project.slug, counts["train"], counts["val"], counts["test"],
         )
         return dataset
+
+    def _with_project_defaults(
+        self, project: Project, payload: DatasetGenerateRequest
+    ) -> DatasetGenerateRequest:
+        """Fill the split and label format the request left to the project."""
+        from app.services.project_service import ProjectService
+
+        updates: dict = {}
+        if payload.split is None:
+            defaults = ProjectService.settings_for(project).split
+            updates["split"] = SplitConfig(**defaults.model_dump())
+        if payload.label_format is None:
+            updates["label_format"] = label_format_for(project.task)
+        return payload.model_copy(update=updates) if updates else payload
+
+    def _generate_classification(
+        self,
+        project: Project,
+        payload: DatasetGenerateRequest,
+        classes: list[ClassLabel],
+        assignments: dict[str, list[Image]],
+    ) -> Dataset:
+        """Write the Ultralytics classification layout: ``<split>/<class>/img``.
+
+        Every class gets a folder in every split, even an empty one, so all
+        splits list the same classes in the same (alphabetical) order.
+        Ultralytics matches folders to the model's classes by name.
+        """
+        version = payload.version or self._next_version(project)
+        root = unique_path(self.settings.datasets_dir / project.slug / version)
+        for split in SPLITS:
+            for label in classes:
+                (root / split / label.name).mkdir(parents=True, exist_ok=True)
+
+        counts: Counter = Counter()
+        per_class: Counter = Counter()
+        used_names: set[str] = set()
+        attribute_rows: list[tuple[str, Image]] = []
+
+        for split, images in assignments.items():
+            for image in images:
+                source = Path(image.file_path)
+                annotations = self.annotations.list_for_image(image.id)
+                if not source.is_file() or not annotations:
+                    continue
+                label = self.session.get(ClassLabel, annotations[0].class_label_id)
+                if label is None:  # pragma: no cover - cascade makes this unreachable
+                    continue
+
+                # Same split can hold one image twice (train/val share it when
+                # only one image exists), so names are made unique per folder.
+                name = f"{source.stem}{source.suffix.lower()}"
+                key = f"{split}/{label.name}/{name}"
+                counter = 1
+                while key in used_names:
+                    name = f"{source.stem}_{counter}{source.suffix.lower()}"
+                    key = f"{split}/{label.name}/{name}"
+                    counter += 1
+                used_names.add(key)
+
+                destination = root / split / label.name / name
+                if payload.copy_images:
+                    shutil.copy2(source, destination)
+                else:
+                    destination.symlink_to(source)
+                attribute_rows.append((key, image))
+                counts[split] += 1
+                per_class[label.name] += 1
+
+        self._write_data_yaml(root, classes, classification=True)
+        self._write_attributes(root, project, attribute_rows)
+
+        total = sum(counts.values())
+        dataset = Dataset(
+            project_id=project.id,
+            version=root.name,
+            root_path=str(root),
+            train_count=counts["train"],
+            val_count=counts["val"],
+            test_count=counts["test"],
+            annotation_count=total,
+            class_count=len(classes),
+            seed=payload.seed,
+            config={
+                "split": payload.split.model_dump() if payload.split else {},
+                "seed": payload.seed,
+                "copy_images": payload.copy_images,
+                "task": "classify",
+                "classes": {c.class_index: c.name for c in classes},
+                "per_class": dict(per_class),
+            },
+        )
+        self.session.add(dataset)
+        self.session.flush()
+
+        report = self.validate_classification_dir(root)
+        dataset.config = {**dataset.config, "validation": report.model_dump()}
+        (root / "dataset_info.json").write_text(
+            json.dumps(
+                {
+                    "project": project.name,
+                    "task": "classify",
+                    "version": dataset.version,
+                    "counts": dict(counts),
+                    "per_class": dict(per_class),
+                    "classes": dataset.config["classes"],
+                    "seed": payload.seed,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        self.session.flush()
+        logger.info(
+            "Generated classification dataset %s for %s: train=%d val=%d test=%d",
+            dataset.version, project.slug, counts["train"], counts["val"], counts["test"],
+        )
+        return dataset
+
+    def validate_classification_dir(self, root: Path) -> ValidationReport:
+        """Validate a generated ``<split>/<class>/`` dataset on disk."""
+        report = ValidationReport()
+        class_names: set[str] = set()
+        for split in SPLITS:
+            split_dir = root / split
+            if not split_dir.is_dir():
+                continue
+            for class_dir in sorted(p for p in split_dir.iterdir() if p.is_dir()):
+                class_names.add(class_dir.name)
+                for image_path in sorted(class_dir.iterdir()):
+                    if not image_path.is_file():
+                        continue
+                    report.image_count += 1
+                    report.annotation_count += 1
+                    if not is_readable_image(image_path):
+                        report.issues.append(
+                            ValidationIssue(level="error", code="corrupted_image",
+                                            message=f"Corrupted or unreadable image: {image_path.name}",
+                                            image=image_path.name)
+                        )
+        report.class_count = len(class_names)
+        if not any((root / "train").rglob("*.*")):
+            report.issues.append(
+                ValidationIssue(level="error", code="empty_train",
+                                message="The train split has no images")
+            )
+        return self._finalise(report, label_file_count=report.image_count)
+
+    def _write_attributes(
+        self, root: Path, project: Project, rows: list[tuple[str, Image]]
+    ) -> None:
+        """Write image attributes next to the dataset as ``attributes.csv``.
+
+        One row per dataset image (path relative to the dataset root), one
+        column per attribute in the project's schema. Skipped when the project
+        defines no attributes.
+        """
+        schema = project.attribute_schema or []
+        if not schema:
+            return
+        import csv
+
+        keys = [item["key"] for item in schema]
+        with (root / "attributes.csv").open("w", encoding="utf-8", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(["image", *keys])
+            for relative, image in rows:
+                values = image.attributes or {}
+                writer.writerow([relative, *(values.get(key, "") for key in keys)])
 
     def _selectable_images(self, project: Project, include_background: bool) -> list[Image]:
         """Images eligible for the dataset: reviewed, on disk, and usable."""
@@ -477,27 +685,26 @@ class DatasetService:
             else:
                 pool.append(image)
 
+        assert payload.split is not None  # filled by _with_project_defaults
         rng = random.Random(payload.seed)
-        rng.shuffle(pool)
 
-        total = len(pool)
-        train_n = int(total * payload.split.train)
-        val_n = int(total * payload.split.val)
-        # Any rounding remainder goes to train, the split that benefits most.
-        test_n = total - train_n - val_n
-        if payload.split.test == 0:
-            train_n += test_n
-            test_n = 0
+        # Classification splits each class separately, so a rare class still
+        # appears in val; boxes are split over the whole pool.
+        groups: list[list[Image]] = [pool]
+        if pool and self._is_classification(pool[0].project_id):
+            by_class: dict[int, list[Image]] = {}
+            for image in pool:
+                annotations = self.annotations.list_for_image(image.id)
+                key = annotations[0].class_label_id if annotations else -1
+                by_class.setdefault(key, []).append(image)
+            groups = [by_class[key] for key in sorted(by_class)]
 
-        # A single-image project must still produce a usable train split.
-        if total > 0 and train_n == 0:
-            train_n = 1
-            val_n = min(val_n, total - 1)
-            test_n = total - train_n - val_n
-
-        assignments["train"].extend(pool[:train_n])
-        assignments["val"].extend(pool[train_n:train_n + val_n])
-        assignments["test"].extend(pool[train_n + val_n:train_n + val_n + test_n])
+        for group in groups:
+            rng.shuffle(group)
+            train, val, test = self._partition(group, payload.split)
+            assignments["train"].extend(train)
+            assignments["val"].extend(val)
+            assignments["test"].extend(test)
 
         # Ultralytics needs a non-empty val set; borrow one image from train.
         if not assignments["val"] and len(assignments["train"]) > 1:
@@ -510,8 +717,58 @@ class DatasetService:
 
         return assignments
 
-    def _write_data_yaml(self, root: Path, classes: list[ClassLabel]) -> None:
-        """Write the Ultralytics ``data.yaml`` with absolute paths."""
+    @staticmethod
+    def _partition(
+        pool: list[Image], split: SplitConfig
+    ) -> tuple[list[Image], list[Image], list[Image]]:
+        """Cut an already-shuffled list into train/val/test by ratio."""
+        total = len(pool)
+        train_n = int(total * split.train)
+        val_n = int(total * split.val)
+        # Any rounding remainder goes to test, or to train when there is no test.
+        test_n = total - train_n - val_n
+        if split.test == 0:
+            train_n += test_n
+            test_n = 0
+
+        # A single-image group must still produce a usable train split.
+        if total > 0 and train_n == 0:
+            train_n = 1
+            val_n = min(val_n, total - 1)
+            test_n = total - train_n - val_n
+
+        return (
+            pool[:train_n],
+            pool[train_n:train_n + val_n],
+            pool[train_n + val_n:train_n + val_n + test_n],
+        )
+
+    def _is_classification(self, project_id: int) -> bool:
+        project = self.session.get(Project, project_id)
+        return project is not None and project.task == "classify"
+
+    def _write_data_yaml(
+        self, root: Path, classes: list[ClassLabel], *, classification: bool = False
+    ) -> None:
+        """Write the Ultralytics ``data.yaml`` with absolute paths.
+
+        Classification training points Ultralytics at the dataset directory
+        itself, not this file; it is still written so every dataset version
+        documents its classes the same way.
+        """
+        if classification:
+            names = sorted(c.name for c in classes)
+            payload = {
+                "path": str(root.resolve()),
+                "task": "classify",
+                "nc": len(names),
+                # Ultralytics orders class folders alphabetically.
+                "names": dict(enumerate(names)),
+            }
+            (root / "data.yaml").write_text(
+                yaml.safe_dump(payload, sort_keys=False, allow_unicode=True), encoding="utf-8"
+            )
+            return
         payload = {
             "path": str(root.resolve()),
             "train": "images/train",
@@ -620,6 +877,8 @@ class DatasetService:
         root = resolve_user_directory(payload.directory)
         result = YoloImportResult()
         projects = ProjectService(self.session)
+        if project.task == "classify":
+            return self._import_class_folders(project, root, payload, projects, result)
 
         # 1. Resolve the class names from data.yaml when present.
         data_yaml = next(
@@ -721,6 +980,60 @@ class DatasetService:
         self.session.flush()
         logger.info(
             "Imported YOLO dataset from %s: %d images, %d annotations",
+            root, result.imported_images, result.imported_annotations,
+        )
+        return result
+
+    def _import_class_folders(self, project, root, payload, projects, result):
+        """Import a classification layout: the folder an image sits in is its class.
+
+        Accepts both ``<class>/img.jpg`` and ``<split>/<class>/img.jpg``.
+        Images directly under the root (no class folder) are imported unlabelled.
+        """
+        from app.models import Annotation as AnnotationModel
+        from app.schemas.project import ClassLabelCreate
+
+        existing = {c.name: c for c in projects.list_classes(project.id)}
+        split_names = {"train", "val", "valid", "validation", "test", "testing"}
+
+        for image_path in iter_image_files(root, recursive=True):
+            parent = image_path.parent
+            class_name = None if parent == root or parent.name in split_names else parent.name
+            try:
+                image = self.images.register_file(project, image_path)
+            except Exception as exc:
+                result.errors.append(f"{image_path.name}: {exc}")
+                result.skipped += 1
+                continue
+            if image is None:
+                result.skipped += 1
+                continue
+            result.imported_images += 1
+            if class_name is None:
+                continue
+
+            label = existing.get(class_name.replace(" ", "_"))
+            if label is None:
+                if not payload.create_missing_classes:
+                    result.errors.append(f"{image_path.name}: unknown class {class_name!r}")
+                    continue
+                label = projects.add_class(project.id, ClassLabelCreate(name=class_name))
+                existing[label.name] = label
+                result.created_classes.append(label.name)
+
+            self.session.add(
+                AnnotationModel(
+                    image_id=image.id, class_label_id=label.id,
+                    x1=0.0, y1=0.0, x2=float(image.width), y2=float(image.height),
+                    source="import",
+                )
+            )
+            image.is_annotated = True
+            result.imported_annotations += 1
+
+        self.session.flush()
+        logger.info(
+            "Imported classification folders from %s: %d images, %d labels",
             root, result.imported_images, result.imported_annotations,
         )
         return result

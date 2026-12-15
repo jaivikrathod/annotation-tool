@@ -61,11 +61,16 @@ def init_db(db_path: Path | None = None) -> Engine:
     return _engine
 
 
-#: Nullable columns added after the first release. ``create_all`` creates
-#: missing tables but never missing columns, so existing databases need these.
+#: Columns added after the first release. ``create_all`` creates missing
+#: tables but never missing columns, so existing databases need these.
 #: Additive only: nothing here may drop, rename or rewrite existing data.
+#: Each entry is (table, column, column DDL including any default).
 _ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("annotations", "polygon", "JSON"),
+    ("projects", "task", "VARCHAR(20) NOT NULL DEFAULT 'detect'"),
+    ("projects", "settings", "JSON NOT NULL DEFAULT '{}'"),
+    ("projects", "attribute_schema", "JSON NOT NULL DEFAULT '[]'"),
+    ("images", "attributes", "JSON NOT NULL DEFAULT '{}'"),
 )
 
 
@@ -80,6 +85,22 @@ def _add_missing_columns(engine: Engine) -> None:
             if column not in existing:
                 connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {ddl_type}")
                 logger.info("Migrated database: added %s.%s", table, column)
+                if (table, column) == ("projects", "task"):
+                    _infer_task_for_existing_projects(connection)
+
+
+def _infer_task_for_existing_projects(connection) -> None:
+    """Projects created before task types existed were all detection projects.
+
+    A project that already holds polygon outlines was being used for
+    segmentation, so it is marked as such instead; nothing else changes.
+    """
+    connection.exec_driver_sql(
+        "UPDATE projects SET task = 'segment' WHERE id IN ("
+        " SELECT DISTINCT images.project_id FROM annotations"
+        " JOIN images ON images.id = annotations.image_id"
+        " WHERE annotations.polygon IS NOT NULL AND annotations.polygon != 'null')"
+    )
 
 
 def get_engine() -> Engine:

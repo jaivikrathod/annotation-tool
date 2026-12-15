@@ -29,6 +29,7 @@ from app.schemas.inference import (
     ActiveLearningRequest,
     ActiveLearningResponse,
     CandidateImage,
+    ClassScore,
     Detection,
     DetectionBox,
     ImageResult,
@@ -41,6 +42,7 @@ from app.services.training_service import TrainingService
 from app.utils.device import resolve_device, ultralytics_device
 from app.utils.imaging import draw_boxes, probe_image
 from app.utils.paths import iter_image_files, resolve_user_directory, resolve_user_file
+from app.utils.polygons import clip_polygon, polygon_bbox
 from app.utils.yolo import PixelBox
 
 logger = logging.getLogger(__name__)
@@ -87,15 +89,45 @@ def clear_model_cache() -> None:
 
 
 def parse_predictions(result: Any, class_names: dict[int, str]) -> list[Detection]:
-    """Convert one Ultralytics result into typed detections."""
+    """Convert one Ultralytics result into typed detections.
+
+    - Detection models give boxes.
+    - Segmentation models give boxes plus one mask outline per box.
+    - Classification models give class probabilities; the top class becomes a
+      single detection covering the whole image, so every consumer (drawing,
+      auto-labelling, active learning) handles all three tasks the same way.
+    """
+    probs = getattr(result, "probs", None)
+    if probs is not None and getattr(result, "boxes", None) is None:
+        top = top_classes(result, class_names, limit=1)
+        if not top:
+            return []
+        height, width = (int(v) for v in result.orig_shape[:2])
+        best = top[0]
+        return [
+            Detection(
+                class_id=best.class_id, class_name=best.class_name,
+                confidence=best.confidence,
+                bbox=DetectionBox(x1=0.0, y1=0.0, x2=float(width), y2=float(height)),
+            )
+        ]
+
     detections: list[Detection] = []
     boxes = getattr(result, "boxes", None)
     if boxes is None or len(boxes) == 0:
         return detections
 
-    for box in boxes:
+    outlines: list[Any] = []
+    masks = getattr(result, "masks", None)
+    if masks is not None:
+        outlines = list(getattr(masks, "xy", None) or [])
+
+    for index, box in enumerate(boxes):
         class_id = int(box.cls[0])
         x1, y1, x2, y2 = (float(v) for v in box.xyxy[0].tolist())
+        polygon = None
+        if index < len(outlines) and len(outlines[index]) >= 3:
+            polygon = [[round(float(x), 2), round(float(y), 2)] for x, y in outlines[index]]
         detections.append(
             Detection(
                 class_id=class_id,
@@ -103,9 +135,27 @@ def parse_predictions(result: Any, class_names: dict[int, str]) -> list[Detectio
                 confidence=round(float(box.conf[0]), 4),
                 bbox=DetectionBox(x1=round(x1, 2), y1=round(y1, 2),
                                   x2=round(x2, 2), y2=round(y2, 2)),
+                polygon=polygon,
             )
         )
     return detections
+
+
+def top_classes(result: Any, class_names: dict[int, str], *, limit: int = 5) -> list[ClassScore]:
+    """The most likely classes of a classification result, best first."""
+    probs = getattr(result, "probs", None)
+    if probs is None:
+        return []
+    data = probs.data
+    values = data.tolist() if hasattr(data, "tolist") else list(data)
+    ranked = sorted(range(len(values)), key=lambda i: values[i], reverse=True)[:limit]
+    return [
+        ClassScore(
+            class_id=i, class_name=class_names.get(i, str(i)),
+            confidence=round(float(values[i]), 4),
+        )
+        for i in ranked
+    ]
 
 
 class InferenceService:
@@ -147,6 +197,7 @@ class InferenceService:
                     verbose=False,
                 )[0]
                 detections = parse_predictions(prediction, class_names)
+                ranking = top_classes(prediction, class_names)
                 detection_total += len(detections)
 
                 annotated_path: str | None = None
@@ -160,6 +211,7 @@ class InferenceService:
                                 "x1": d.bbox.x1, "y1": d.bbox.y1,
                                 "x2": d.bbox.x2, "y2": d.bbox.y2,
                                 "label": d.class_name, "confidence": d.confidence,
+                                "polygon": d.polygon,
                             }
                             for d in detections
                         ],
@@ -170,7 +222,8 @@ class InferenceService:
                     ImageResult(
                         image=path.name, image_path=str(path),
                         width=width, height=height,
-                        detections=detections, annotated_path=annotated_path,
+                        detections=detections, top_classes=ranking,
+                        annotated_path=annotated_path,
                     )
                 )
             except Exception as exc:
@@ -249,6 +302,11 @@ class InferenceService:
 
         detections = parse_predictions(prediction, self._class_names(model))
         class_map = self._project_class_map(project)
+        if project.task == "classify":
+            # Classification always returns a class; keep only confident ones.
+            detections = [
+                d for d in detections if d.confidence >= payload.confidence_threshold
+            ]
 
         result = AutoAnnotateResult(image_id=image.id, images_processed=1)
 
@@ -266,6 +324,12 @@ class InferenceService:
         created: list[Annotation] = []
         unmapped: set[str] = set()
 
+        if project.task == "classify" and self.session.scalar(
+            select(Annotation.id).where(Annotation.image_id == image.id).limit(1)
+        ):
+            # The image already has a (human) label; one per image is the rule.
+            detections = []
+
         for detection in detections:
             label = class_map.get(detection.class_name.lower())
             if label is None:
@@ -277,6 +341,12 @@ class InferenceService:
                 detection.bbox.x1, detection.bbox.y1,
                 detection.bbox.x2, detection.bbox.y2,
             ).clipped(image.width, image.height)
+            polygon = None
+            if project.task == "classify":
+                box = PixelBox(0.0, 0.0, float(image.width), float(image.height))
+            elif project.task == "segment" and detection.polygon:
+                polygon = clip_polygon(detection.polygon, image.width, image.height)
+                box = PixelBox(*polygon_bbox(polygon))
             if box.width < 1.0 or box.height < 1.0:
                 continue
 
@@ -285,6 +355,7 @@ class InferenceService:
                     image_id=image.id,
                     class_label_id=label.id,
                     x1=box.x1, y1=box.y1, x2=box.x2, y2=box.y2,
+                    polygon=polygon,
                     source="model",
                     confidence=detection.confidence,
                 )

@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.errors import NotFoundError, ValidationError
-from app.models import Annotation, ClassLabel, Image
+from app.models import Annotation, ClassLabel, Image, Project
 from app.schemas.annotation import (
     AnnotationBulkReplace,
     AnnotationCreate,
@@ -50,10 +50,17 @@ class AnnotationService:
 
     # --- Mutations -----------------------------------------------------
     def create(self, image: Image, payload: AnnotationCreate) -> Annotation:
-        """Add one box, clipped to the image bounds."""
+        """Add one box, clipped to the image bounds.
+
+        In a classification project the "box" is the image's label: it always
+        covers the whole image and replaces any label the image already had.
+        """
         label = self._require_class(image, payload.class_label_id)
         box, polygon = self._geometry(image, payload)
         self._reject_degenerate(box)
+        if self._is_classification(image):
+            for existing in self.list_for_image(image.id):
+                self.session.delete(existing)
 
         annotation = Annotation(
             image_id=image.id,
@@ -94,6 +101,8 @@ class AnnotationService:
                 polygon = clip_polygon(
                     remap_polygon(polygon, old_box, new_box), image.width, image.height
                 )
+        if self._is_classification(image):
+            box, polygon = PixelBox(0.0, 0.0, float(image.width), float(image.height)), None
         self._reject_degenerate(box)
 
         annotation.x1, annotation.y1 = box.x1, box.y1
@@ -114,6 +123,11 @@ class AnnotationService:
         The whole set is validated before anything is deleted, so a rejected
         save never destroys the user's existing annotations.
         """
+        if self._is_classification(image) and len(payload.annotations) > 1:
+            raise ValidationError(
+                "A classification project allows one label per image, "
+                f"but {len(payload.annotations)} were sent."
+            )
         validated: list[
             tuple[ClassLabel, PixelBox, list[list[float]] | None, AnnotationCreate]
         ] = []
@@ -284,11 +298,20 @@ class AnnotationService:
         return lines
 
     # --- Helpers -------------------------------------------------------
-    @staticmethod
+    def _is_classification(self, image: Image) -> bool:
+        project = self.session.get(Project, image.project_id)
+        return project is not None and project.task == "classify"
+
     def _geometry(
-        image: Image, item: AnnotationCreate
+        self, image: Image, item: AnnotationCreate
     ) -> tuple[PixelBox, list[list[float]] | None]:
-        """Clip to the image. A polygon, when present, defines the box."""
+        """Clip to the image. A polygon, when present, defines the box.
+
+        Classification labels ignore whatever geometry was sent and always
+        cover the whole image.
+        """
+        if self._is_classification(image):
+            return PixelBox(0.0, 0.0, float(image.width), float(image.height)), None
         if item.polygon:
             polygon = clip_polygon(item.polygon, image.width, image.height)
             return PixelBox(*polygon_bbox(polygon)), polygon

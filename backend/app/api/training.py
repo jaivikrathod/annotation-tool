@@ -36,9 +36,11 @@ def get_devices() -> DeviceInfo:
 
 
 @router.get("/api/system/models", response_model=list[ModelOptionSchema])
-def get_model_options() -> list[ModelOptionSchema]:
-    """Pretrained YOLO checkpoints available for a fresh training run."""
-    return [ModelOptionSchema(**option.as_dict()) for option in list_model_options()]
+def get_model_options(
+    task: str = Query(default="detect", pattern="^(detect|segment|classify)$"),
+) -> list[ModelOptionSchema]:
+    """Pretrained YOLO checkpoints for a fresh training run of the given task."""
+    return [ModelOptionSchema(**option.as_dict()) for option in list_model_options(task)]
 
 
 @router.post("/api/projects/{project_id}/training/start", response_model=TrainingRunRead)

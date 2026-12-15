@@ -17,6 +17,7 @@ from app.config import get_settings
 from app.errors import ImageLoadError, NotFoundError
 from app.models import Annotation, Image, Project
 from app.schemas.image import ImageUpdate, ImportRequest, ImportResult
+from app.utils.attributes import clean_attribute_values
 from app.utils.imaging import hash_file, make_thumbnail, probe_image
 from app.utils.paths import iter_image_files, resolve_user_directory
 
@@ -189,6 +190,12 @@ class ImageService:
             image.is_annotated = payload.is_annotated
         if payload.split is not None:
             image.split = payload.split or None
+        if payload.attributes is not None:
+            project = self.session.get(Project, image.project_id)
+            assert project is not None
+            image.attributes = clean_attribute_values(
+                project.attribute_schema or [], payload.attributes
+            )
         self.session.flush()
         return image
 

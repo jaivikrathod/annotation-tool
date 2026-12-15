@@ -30,6 +30,7 @@ def _to_read(image, annotation_count: int = 0) -> ImageRead:
         is_annotated=image.is_annotated,
         annotation_count=annotation_count,
         split=image.split,
+        attributes=image.attributes or {},
         created_at=image.created_at,
     )
 

@@ -38,11 +38,17 @@ class ImageRead(BaseModel):
     is_annotated: bool
     annotation_count: int = 0
     split: str | None = None
+    attributes: dict = Field(default_factory=dict)
     created_at: datetime
 
 
 class ImageUpdate(BaseModel):
-    """Mark an image reviewed/unreviewed or pin it to a split."""
+    """Mark an image reviewed/unreviewed, pin it to a split or set attributes.
+
+    ``attributes`` replaces the image's attribute values as a whole; values
+    are checked against the project's ``attribute_schema``.
+    """
 
     is_annotated: bool | None = None
     split: str | None = None
+    attributes: dict[str, str | bool | float | int | None] | None = None

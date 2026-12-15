@@ -16,9 +16,12 @@ from app.schemas.project import (
     ClassLabelCreate,
     ClassLabelUpdate,
     ProjectCreate,
+    ProjectSettings,
     ProjectStats,
     ProjectUpdate,
 )
+from app.services.templates import get_template
+from app.tasks import DEFAULT_IMGSZ, DEFAULT_TASK, TASK_LABELS, can_switch_task
 from app.utils.paths import slugify
 
 logger = logging.getLogger(__name__)
@@ -52,16 +55,40 @@ class ProjectService:
         return self.session.scalar(select(Project).where(Project.name == name))
 
     def create_project(self, payload: ProjectCreate) -> Project:
-        """Create a project, its data directory and any initial classes."""
+        """Create a project, its data directory and any initial classes.
+
+        A ``template`` supplies defaults for the task, classes, attributes and
+        settings; anything set explicitly in the payload overrides it.
+        """
         if self.get_project_by_name(payload.name) is not None:
             raise ConflictError(f"A project named {payload.name!r} already exists")
 
+        template = None
+        if payload.template:
+            template = get_template(payload.template)
+            if template is None:
+                raise ValidationError(f"Unknown project template {payload.template!r}")
+
+        task = payload.task or (template.task if template else DEFAULT_TASK)
+        classes = payload.classes or (template.classes if template else [])
+        attributes = payload.attribute_schema or (
+            template.attribute_schema if template else []
+        )
+        settings = payload.settings or (template.settings if template else ProjectSettings())
+
         slug = self._unique_slug(slugify(payload.name))
-        project = Project(name=payload.name, description=payload.description, slug=slug)
+        project = Project(
+            name=payload.name,
+            description=payload.description or (template.description if template else ""),
+            slug=slug,
+            task=task,
+            settings=settings.model_dump(),
+            attribute_schema=[item.model_dump() for item in attributes],
+        )
         self.session.add(project)
         self.session.flush()
 
-        for name in payload.classes:
+        for name in classes:
             self.add_class(project.id, ClassLabelCreate(name=name))
 
         self.project_dir(project).mkdir(parents=True, exist_ok=True)
@@ -77,8 +104,31 @@ class ProjectService:
             project.name = payload.name
         if payload.description is not None:
             project.description = payload.description
+        if payload.task is not None and payload.task != project.task:
+            has_annotations = self.stats(project.id).total_annotations > 0
+            if not can_switch_task(project.task, payload.task, has_annotations=has_annotations):
+                raise ConflictError(
+                    f"This project already has annotations, so it cannot switch from "
+                    f"{TASK_LABELS[project.task].lower()} to {TASK_LABELS[payload.task].lower()}. "
+                    "Create a new project for the other task instead."
+                )
+            project.task = payload.task
+        if payload.settings is not None:
+            project.settings = payload.settings.model_dump()
+        if payload.attribute_schema is not None:
+            # Values stored on images for removed keys are kept (never silently
+            # destroyed) but are ignored by exports and the editor.
+            project.attribute_schema = [item.model_dump() for item in payload.attribute_schema]
         self.session.flush()
         return project
+
+    @staticmethod
+    def settings_for(project: Project) -> ProjectSettings:
+        """The project's settings with every default filled in."""
+        settings = ProjectSettings.model_validate(project.settings or {})
+        if settings.imgsz is None:
+            settings.imgsz = DEFAULT_IMGSZ.get(project.task, 640)
+        return settings
 
     def delete_project(self, project_id: int, *, delete_files: bool = False) -> None:
         """Delete the project row. Source images on disk are never touched.

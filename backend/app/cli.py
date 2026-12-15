@@ -70,12 +70,16 @@ def cmd_list_projects(_args: argparse.Namespace) -> int:
 def cmd_create_project(args: argparse.Namespace) -> int:
     with session_scope() as session:
         project = ProjectService(session).create_project(
-            ProjectCreate(name=args.name, description=args.description, classes=args.classes)
+            ProjectCreate(
+                name=args.name, description=args.description, classes=args.classes,
+                task=args.task, template=args.template,
+            )
         )
         payload = {
             "id": project.id,
             "name": project.name,
             "slug": project.slug,
+            "task": project.task,
             "classes": [{"index": c.class_index, "name": c.name} for c in project.classes],
         }
     _print("Project created", payload)
@@ -149,7 +153,7 @@ def cmd_generate_dataset(args: argparse.Namespace) -> int:
                 split=SplitConfig(train=args.train, val=args.val, test=args.test),
                 seed=args.seed,
                 copy_images=not args.symlink,
-                label_format="segment" if args.segment else "detect",
+                label_format="segment" if args.segment else None,
             ),
         )
         payload = {
@@ -414,6 +418,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name")
     p.add_argument("-d", "--description", default="")
     p.add_argument("-c", "--classes", nargs="*", default=[], help="Initial class names")
+    p.add_argument("-t", "--task", choices=["detect", "segment", "classify"], default=None,
+                   help="Project task (default: detect, or the template's task)")
+    p.add_argument("--template", default=None,
+                   help="Start from a built-in template, e.g. pregnancy-test")
     p.set_defaults(func=cmd_create_project)
 
     p = sub.add_parser("add-class", help="Add a class to a project")
@@ -474,7 +482,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--continue-from", default=None, metavar="RUN_ID",
                    help="Continue from a previous run's best.pt")
     p.add_argument("--epochs", type=int, default=100)
-    p.add_argument("--imgsz", type=int, default=640)
+    p.add_argument("--imgsz", type=int, default=None,
+                   help="Training image size (default: the project's setting)")
     p.add_argument("--batch", type=int, default=-1)
     p.add_argument("--device", default="auto")
     p.add_argument("--workers", type=int, default=4)

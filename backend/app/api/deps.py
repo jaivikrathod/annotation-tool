@@ -14,6 +14,7 @@ from app.services.dataset_service import DatasetService
 from app.services.evaluation_service import EvaluationService
 from app.services.image_service import ImageService
 from app.services.inference_service import InferenceService
+from app.services.interchange_service import InterchangeService
 from app.services.project_service import ProjectService
 from app.services.segmentation_service import SegmentationService
 from app.services.smart_box_service import SmartBoxService
@@ -48,6 +49,10 @@ def get_inference_service(session: DbSession) -> InferenceService:
 
 def get_evaluation_service(session: DbSession) -> EvaluationService:
     return EvaluationService(session)
+
+
+def get_interchange_service(session: DbSession) -> InterchangeService:
+    return InterchangeService(session)
 
 
 def get_smart_box_service() -> SmartBoxService:
@@ -86,3 +91,4 @@ InferenceServiceDep = Annotated[InferenceService, Depends(get_inference_service)
 EvaluationServiceDep = Annotated[EvaluationService, Depends(get_evaluation_service)]
 SmartBoxServiceDep = Annotated[SmartBoxService, Depends(get_smart_box_service)]
 SegmentationServiceDep = Annotated[SegmentationService, Depends(get_segmentation_service)]
+InterchangeServiceDep = Annotated[InterchangeService, Depends(get_interchange_service)]

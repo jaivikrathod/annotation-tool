@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Query, status
 
 from app.api.deps import ProjectDep, ProjectServiceDep
+from app.services.templates import ProjectTemplate, list_templates
 from app.schemas.common import MessageResponse
 from app.schemas.project import (
     ClassLabelCreate,
@@ -26,6 +27,9 @@ def _to_read(project, projects: ProjectServiceDep) -> ProjectRead:
         name=project.name,
         slug=project.slug,
         description=project.description,
+        task=project.task,
+        settings=projects.settings_for(project),
+        attribute_schema=project.attribute_schema or [],
         created_at=project.created_at,
         updated_at=project.updated_at,
         classes=[ClassLabelRead.model_validate(c) for c in project.classes],
@@ -37,6 +41,12 @@ def _to_read(project, projects: ProjectServiceDep) -> ProjectRead:
 def list_projects(projects: ProjectServiceDep) -> list[ProjectRead]:
     """List every project with its annotation progress."""
     return [_to_read(project, projects) for project in projects.list_projects()]
+
+
+@router.get("/templates", response_model=list[ProjectTemplate])
+def project_templates() -> list[ProjectTemplate]:
+    """Built-in presets for the "New project" form."""
+    return list_templates()
 
 
 @router.post("", response_model=ProjectRead, status_code=status.HTTP_201_CREATED)
@@ -55,7 +65,7 @@ def get_project(project: ProjectDep, projects: ProjectServiceDep) -> ProjectRead
 def update_project(
     project: ProjectDep, payload: ProjectUpdate, projects: ProjectServiceDep
 ) -> ProjectRead:
-    """Rename a project or change its description."""
+    """Rename a project, or change its description, task, settings or attributes."""
     return _to_read(projects.update_project(project.id, payload), projects)
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin
@@ -38,6 +38,8 @@ class Image(Base, TimestampMixin):
     is_annotated: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     #: Optional fixed split assignment ("train"/"val"/"test"); usually None.
     split: Mapped[str | None] = mapped_column(String(10), default=None, nullable=True)
+    #: Values for the project's ``attribute_schema``, keyed by attribute key.
+    attributes: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
     project: Mapped[Project] = relationship(back_populates="images")
     annotations: Mapped[list[Annotation]] = relationship(

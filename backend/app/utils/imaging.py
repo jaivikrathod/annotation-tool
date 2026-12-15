@@ -115,8 +115,8 @@ def draw_boxes(
 ) -> Path:
     """Render labelled boxes onto a copy of the image.
 
-    Each box dict needs ``x1, y1, x2, y2, label`` and may carry ``color`` and
-    ``confidence``. Coordinates are in original-image pixels; they are scaled
+    Each box dict needs ``x1, y1, x2, y2, label`` and may carry ``color``,
+    ``confidence`` and ``polygon`` (an outline drawn instead of the rectangle). Coordinates are in original-image pixels; they are scaled
     along with the image when ``max_size`` downscales the output.
     """
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -139,7 +139,12 @@ def draw_boxes(
                 x1, y1 = box["x1"] * scale, box["y1"] * scale
                 x2, y2 = box["x2"] * scale, box["y2"] * scale
                 color = box.get("color") or "#ff3b30"
-                draw.rectangle([x1, y1, x2, y2], outline=color, width=line_width)
+                polygon = box.get("polygon")
+                if polygon and len(polygon) >= 3:
+                    points = [(px * scale, py * scale) for px, py in polygon]
+                    draw.line([*points, points[0]], fill=color, width=line_width)
+                else:
+                    draw.rectangle([x1, y1, x2, y2], outline=color, width=line_width)
 
                 label = str(box.get("label", ""))
                 if box.get("confidence") is not None:

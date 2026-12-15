@@ -19,7 +19,8 @@ class TrainingStartRequest(BaseModel):
     base_run_id: str | None = None
 
     epochs: int = Field(default=100, ge=1, le=10_000)
-    imgsz: int = Field(default=640, ge=64, le=4096)
+    #: Omitted means the project's image size (see ProjectSettings).
+    imgsz: int | None = Field(default=None, ge=64, le=4096)
     #: -1 asks Ultralytics to auto-select a batch size.
     batch_size: int = Field(default=-1, ge=-1, le=512)
     learning_rate: float = Field(default=0.01, gt=0, le=1.0)
@@ -44,6 +45,16 @@ class TrainingMetrics(BaseModel):
     recall: float | None = None
     map50: float | None = None
     map50_95: float | None = None
+    # Segmentation runs also report mask losses and mask mAP.
+    train_seg_loss: float | None = None
+    val_seg_loss: float | None = None
+    mask_map50: float | None = None
+    mask_map50_95: float | None = None
+    # Classification runs report one loss and top-1/top-5 accuracy.
+    train_loss: float | None = None
+    val_loss: float | None = None
+    top1: float | None = None
+    top5: float | None = None
 
 
 class TrainingRunRead(BaseModel):
@@ -105,6 +116,11 @@ class EvaluationResult(BaseModel):
     recall: float | None = None
     map50: float | None = None
     map50_95: float | None = None
+    mask_map50: float | None = None
+    mask_map50_95: float | None = None
+    top1: float | None = None
+    top5: float | None = None
+    task: str = "detect"
     per_class: list[dict] = Field(default_factory=list)
     artifacts: dict[str, str] = Field(default_factory=dict)
 

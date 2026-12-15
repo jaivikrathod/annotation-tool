@@ -115,6 +115,10 @@ def extract_metrics(results: Any) -> dict[str, float]:
             "metrics/recall(B)": "recall",
             "metrics/mAP50(B)": "map50",
             "metrics/mAP50-95(B)": "map50_95",
+            "metrics/mAP50(M)": "mask_map50",
+            "metrics/mAP50-95(M)": "mask_map50_95",
+            "metrics/accuracy_top1": "top1",
+            "metrics/accuracy_top5": "top5",
         }
         for source, target in mapping.items():
             value = results_dict.get(source)
@@ -140,7 +144,9 @@ def run_training(run_id: str) -> int:
 
     settings = get_settings()
     config = record["config"]
-    data_yaml = config["data_yaml"]
+    # "data" is the dataset dir for classification and data.yaml otherwise;
+    # runs created before task types existed only stored data_yaml.
+    data_yaml = config.get("data") or config["data_yaml"]
 
     write_status(output_dir, status=TrainingStatus.RUNNING, current_epoch=0)
 

@@ -23,6 +23,17 @@ class Detection(BaseModel):
     class_name: str
     confidence: float
     bbox: DetectionBox
+    #: Segmentation outline ``[[x, y], ...]`` in image pixels, when the model
+    #: is a segmentation model.
+    polygon: list[list[float]] | None = None
+
+
+class ClassScore(BaseModel):
+    """One class probability from a classification model."""
+
+    class_id: int
+    class_name: str
+    confidence: float
 
 
 class InferenceRequest(BaseModel):
@@ -52,6 +63,8 @@ class ImageResult(BaseModel):
     width: int
     height: int
     detections: list[Detection] = Field(default_factory=list)
+    #: Top-5 classes, for classification models only.
+    top_classes: list[ClassScore] = Field(default_factory=list)
     annotated_path: str | None = None
     error: str | None = None
 
@@ -123,7 +136,7 @@ class DifficultExample(BaseModel):
 
     image_path: str
     filename: str
-    category: str  # false_positive | false_negative | low_confidence | multi_detection
+    category: str  # false_positive | false_negative | low_confidence | multi_detection | misclassified
     detail: str
     ground_truth_count: int = 0
     detection_count: int = 0

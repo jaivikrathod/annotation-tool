@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin
@@ -18,7 +18,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
 
 class Project(Base, TimestampMixin):
-    """A self-contained detection project: images, classes, datasets, models."""
+    """A self-contained labelling project: images, classes, datasets, models."""
 
     __tablename__ = "projects"
 
@@ -27,6 +27,14 @@ class Project(Base, TimestampMixin):
     description: Mapped[str] = mapped_column(Text, default="", nullable=False)
     #: Filesystem-safe directory name under ``data/projects``.
     slug: Mapped[str] = mapped_column(String(200), unique=True, nullable=False)
+    #: "detect", "segment" or "classify" (see ``app.tasks``).
+    task: Mapped[str] = mapped_column(String(20), default="detect", nullable=False)
+    #: Per-project defaults (model size, image size, epochs, split ratios);
+    #: validated by ``app.schemas.project.ProjectSettings``.
+    settings: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    #: Image-level fields the annotator fills in for every image, e.g.
+    #: ``{"key": "result", "type": "select", "options": ["positive", ...]}``.
+    attribute_schema: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
 
     classes: Mapped[list[ClassLabel]] = relationship(
         back_populates="project",

@@ -53,3 +53,4 @@ class ModelOptionSchema(BaseModel):
     label: str
     description: str
     is_default: bool = Field(default=False)
+    task: str = "detect"
