@@ -1,0 +1,46 @@
+# Optional Docker deployment. The normal installation does not need this.
+#
+#   docker compose up --build
+#   open http://127.0.0.1:8000
+#
+# NOTE: the port is published on 127.0.0.1 only, so the container is not
+# reachable from your network.
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: local-object-detection:latest
+    container_name: local-object-detection
+    ports:
+      # Loopback only — do not change to "8000:8000" unless you understand
+      # that it exposes your annotation UI and images to your network.
+      - "127.0.0.1:8000:8000"
+    volumes:
+      # All generated data (database, datasets, models) persists on the host.
+      - ./data:/app/data
+      # Mount your private image folders READ-ONLY. Adjust the host path.
+      # The container path is what you type into "Import folder".
+      - ${IMAGES_DIR:-./data/raw}:/images:ro
+    environment:
+      DATA_ROOT: /app/data
+      HOST: 0.0.0.0
+      PORT: 8000
+      DEVICE: auto
+      LOG_LEVEL: INFO
+      # Restrict imports to the mounted folder inside the container.
+      ALLOWED_IMPORT_ROOTS: /images
+    restart: unless-stopped
+
+    # --- GPU support -----------------------------------------------------
+    # Requires the NVIDIA Container Toolkit on the host and a CUDA base image
+    # (see docker/README.md). Uncomment to enable:
+    #
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]

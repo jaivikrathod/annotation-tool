@@ -1,0 +1,52 @@
+# Tooling configuration. The application itself is configured via .env
+# (see app/config.py) — nothing user-specific belongs in this file.
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["backend"]
+exclude = [".venv", "data", "frontend", "node_modules"]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "F",    # pyflakes
+    "I",    # import sorting
+    "B",    # bugbear
+    "UP",   # pyupgrade
+    "C4",   # comprehensions
+    "DTZ",  # naive datetimes
+    "RUF",  # ruff-specific
+    "PL",   # pylint subset
+    "S",    # bandit security checks
+]
+ignore = [
+    "E501",     # line length is handled by the formatter
+    "PLR0913",  # many arguments: service/API signatures are legitimately wide
+    "PLR2004",  # magic values are fine in validation bounds and tests
+    "B008",     # FastAPI's Depends()/File() idiom requires calls in defaults
+    # --- Deliberate design choices, documented in docs/DECISIONS.md -----
+    "PLC0415",  # torch/ultralytics are imported lazily on purpose, so the API,
+                # CLI and tests start instantly without the ML extras
+    "PLW0603",  # the SQLite engine/session factory is an intentional singleton
+    "S311",     # dataset splitting uses seeded `random` by design, not crypto
+    "PLR0912",  # validators legitimately branch once per documented error class
+    "PLR0915",  # ditto for statement count
+    "PLR0911",  # device resolution returns early per hardware case
+    "PLR0917",  # positional-argument count on internal helpers
+    "S101",     # the few asserts are internal invariants (a row just fetched by
+                # a foreign key cannot be None), not user-input validation
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests deliberately use asserts, hard-coded paths and simple constructs.
+"backend/tests/*" = ["S101", "S105", "S106", "PLR0915", "DTZ001"]
+# The scripts extend sys.path before importing the app, which must come after.
+"scripts/*" = ["E402", "S101"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app"]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+pythonpath = ["backend"]
