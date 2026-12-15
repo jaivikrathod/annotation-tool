@@ -283,11 +283,46 @@ backend with OpenCV, so contour logic exists exactly once.
 
 ## D21. Additive, automatic column migrations
 
-**Decision.** `init_db` adds missing nullable columns listed in
-`database._ADDED_COLUMNS`; there is no migration framework.
+**Decision.** `init_db` adds missing columns listed in
+`database._ADDED_COLUMNS` (nullable, or with a constant default); there is no
+migration framework. When `projects.task` is first added, projects that already
+contain polygon outlines are marked `segment`, and all others `detect`.
 
 **Why.** `create_all` never adds columns to existing tables, so an existing
 `app.db` would break on the new `polygon` column. A single additive `ALTER
 TABLE ... ADD COLUMN` is safe, idempotent and needs no user action. A framework
 such as Alembic becomes worthwhile only if a destructive change is ever needed.
 
+## D22. One task per project, rules in one module
+
+**Decision.** A project has a `task` (`detect`, `segment`, `classify`).
+`app/tasks.py` holds what each task implies (checkpoint suffix, default image
+size, label format, which task switches are safe). Services ask it instead of
+branching on strings of their own.
+
+**Why.** The task changes four layers at once (UI tools, dataset layout,
+training checkpoint, prediction parsing). Keeping the rules in one place means
+a new task is added in one module plus the code that genuinely differs.
+
+## D23. A classification label is a full-image annotation
+
+**Decision.** In a classification project an image's class is stored as a
+single `Annotation` row covering the whole image (`0, 0, width, height`). The
+annotation service enforces "one per image, always full-frame".
+
+**Why.** Everything that already works on annotations keeps working unchanged:
+class deletion cascades, per-class counts, copy-previous, undo/redo in the
+editor, auto-save and model-assisted labelling. A separate `images.class_id`
+column would have needed a parallel path through each of those. The cost, a
+box that carries no geometric meaning, is hidden behind the task check.
+
+## D24. Image fields are a JSON schema on the project, values on the image
+
+**Decision.** `projects.attribute_schema` lists the fields;
+`images.attributes` holds the values as JSON. Values are validated on write
+(`utils/attributes.py`), and required fields are checked at dataset validation
+rather than on save.
+
+**Why.** Fields differ per project and change often. JSON columns avoid a
+migration for every change. Checking "required" late lets annotators work in
+passes without the editor refusing to save.

@@ -42,14 +42,37 @@ All request and response bodies are JSON validated by Pydantic. Errors return:
 | `GET` | `/api/projects` | List projects with stats |
 | `POST` | `/api/projects` | Create a project |
 | `GET` | `/api/projects/{project_id}` | Get one project |
-| `PATCH` | `/api/projects/{project_id}` | Rename / edit description |
+| `GET` | `/api/projects/templates` | Built-in project templates |
+| `PATCH` | `/api/projects/{project_id}` | Edit name, description, task, settings or image fields |
 | `DELETE` | `/api/projects/{project_id}?delete_files=false` | Delete (source images are never removed) |
 | `GET` | `/api/projects/{project_id}/stats` | Annotation progress |
 
 ```jsonc
-// POST /api/projects
-{ "name": "Fruit Detection", "description": "", "classes": ["apple"] }
+// POST /api/projects  (task: "detect" | "segment" | "classify"; all but name optional)
+{
+  "name": "Fruit Detection", "description": "", "task": "detect", "classes": ["apple"],
+  "template": null,
+  "attribute_schema": [
+    { "key": "ripe", "label": "Ripe", "type": "select", "options": ["yes", "no"], "required": false }
+  ],
+  "settings": { "model_size": "nano", "imgsz": null, "epochs": 100, "batch_size": -1,
+                "split": { "train": 0.7, "val": 0.2, "test": 0.1 } }
+}
 ```
+
+Image field values are set with `PATCH /api/images/{image_id}` and
+`{ "attributes": { "ripe": "yes" } }`; they are validated against the project's
+`attribute_schema`. `GET /api/system/models?task=segment` lists the pretrained
+checkpoints for a task.
+
+## Import / export
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/api/projects/{project_id}/export/coco` | Download COCO JSON (detect / segment) |
+| `POST` | `/api/projects/{project_id}/import/coco` | `{ "json_path", "images_dir"? }` — import COCO from local files |
+| `GET` | `/api/projects/{project_id}/export/package?include_images=true` | Download the whole project as a ZIP |
+| `POST` | `/api/projects/import/package` | `{ "path", "name"?, "images_dir"? }` — recreate a project from a package |
 
 ## Classes
 

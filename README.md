@@ -1,8 +1,10 @@
-# Local Object Detection Platform
+# Local Annotation Tool
 
-A complete, **fully local** alternative to cloud annotation and object-detection
-services such as Roboflow. Annotate images with bounding boxes, generate YOLO
-datasets, train detection models and run inference — all on your own machine.
+A complete, **fully local** alternative to cloud annotation services such as
+Roboflow. Each project chooses what it labels — **bounding boxes** (object
+detection), **outlines** (instance segmentation) or **one class per image**
+(classification) — plus its own per-image fields. Generate YOLO datasets, train
+models and run inference, all on your own machine.
 
 > ## 🔒 Your images never leave this computer
 >
@@ -214,7 +216,12 @@ Detailed guide: [`docs/WORKFLOW.md`](docs/WORKFLOW.md).
 
 ### 1. Create a project and classes
 
-On the **Projects** page, enter a name and optional comma-separated classes:
+On the **Projects** page, optionally start from a template, pick the **task
+type** (detection, segmentation or classification), then enter a name and
+optional comma-separated classes. Per-project training defaults, image fields
+(e.g. a test result recorded for every image) and COCO / project-package
+import/export are on each project's **Settings** tab — see
+[`docs/PROJECT_TYPES.md`](docs/PROJECT_TYPES.md).
 
 ```
 Name:    Fruit Detection

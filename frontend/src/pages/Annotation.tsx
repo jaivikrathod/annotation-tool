@@ -521,6 +521,7 @@ export function AnnotationPage() {
         }}
         onSearchChange={setSearch}
         onLoadMore={() => void loadImages(images.length)}
+        classify={classify}
       />
 
       <main className="workspace-main">

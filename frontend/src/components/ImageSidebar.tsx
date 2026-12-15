@@ -20,6 +20,8 @@ export interface ImageSidebarProps {
   onFilterChange: (filter: 'all' | 'annotated' | 'unannotated') => void
   onSearchChange: (search: string) => void
   onLoadMore: () => void
+  /** Shows the image's class instead of a box count (classification projects). */
+  classify?: boolean
 }
 
 export function ImageSidebar({
@@ -34,6 +36,7 @@ export function ImageSidebar({
   onFilterChange,
   onSearchChange,
   onLoadMore,
+  classify = false,
 }: ImageSidebarProps) {
   return (
     <aside className="sidebar sidebar-left">
@@ -87,8 +90,10 @@ export function ImageSidebar({
               </span>
               <span className="muted small">
                 {image.width}×{image.height}
-                {image.annotation_count > 0 && ` · ${image.annotation_count} box`}
-                {image.annotation_count > 1 && 'es'}
+                {classify
+                  ? image.annotation_count > 0 && ' · labelled'
+                  : image.annotation_count > 0 &&
+                    ` · ${image.annotation_count} box${image.annotation_count > 1 ? 'es' : ''}`}
               </span>
             </span>
             <span

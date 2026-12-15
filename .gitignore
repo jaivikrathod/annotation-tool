@@ -31,3 +31,4 @@ dist/
 Thumbs.db
 *.log
 *.tsbuildinfo
+.claude/launch.json

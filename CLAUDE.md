@@ -111,11 +111,14 @@ backend/app/
 ├── database.py          SQLite engine, session management
 ├── cli.py               CLI — calls the same services as the API
 ├── training_worker.py   Standalone training subprocess
+├── tasks.py             What each project task (detect/segment/classify) implies
 ├── errors.py            Domain errors → clean HTTP responses (never a traceback)
 ├── api/                 Thin REST routers + FastAPI dependencies (deps.py)
 ├── models/              SQLAlchemy ORM (projects, images, annotations, …)
 ├── schemas/             Pydantic request/response contracts
 ├── services/            ALL business + ML logic lives here
+│   ├── templates.py     Built-in project presets
+│   ├── interchange_service.py  COCO + project-package import/export
 │   └── segmentation/    Smart Select engine (SAM / SAM 2), model manager, lock
 └── utils/               yolo.py (coords), paths.py (safety), imaging.py,
                          device.py (GPU detect), model_registry.py,
@@ -126,7 +129,7 @@ frontend/src/
 ├── utils/mask.ts        Pure mask / brush maths + RLE (Smart Select)
 ├── hooks/               useAnnotationEditor (undo/redo), useSmartSelect, useKeyboardShortcuts
 ├── components/          AnnotationCanvas is the centrepiece; SmartSelectPanel
-├── pages/               Projects, Annotation, Dataset, Training, Inference
+├── pages/               Projects, Annotation, Dataset, Training, Inference, ProjectSettings
 ├── services/api.ts      The only place a URL is constructed
 └── services/aiSegmentation.ts  Smart Select client over api.ts
 
@@ -207,6 +210,7 @@ cd backend && PYTHONPATH=. python -m app.cli --help
 | Document | Contents |
 |---|---|
 | `README.md` | Installation, usage, the full workflow |
+| `docs/PROJECT_TYPES.md` | Task types, image fields, templates, COCO / package import-export |
 | `docs/ARCHITECTURE.md` | Layers, data flow, database schema |
 | `docs/DECISIONS.md` | Every significant technical decision and its rationale |
 | `docs/MODEL_VERSIONING.md` | **Important:** how retraining and model continuation actually work |
